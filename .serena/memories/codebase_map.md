@@ -1,6 +1,6 @@
 # propagation codebase map
 
-Starter orientation memory (PRO-13). Canon lives in CLAUDE.md's "Documents (read in
+Starter orientation memory (PRO-13). Canon lives in AGENTS.md's "Documents (read in
 this order)"; this file only maps where code lives. Replace it with Serena's own
 onboarding output when a session with the Serena MCP server runs onboarding.
 
