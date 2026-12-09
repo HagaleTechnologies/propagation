@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-20T04:26:35Z",
-  "head_commit": "9e55a7b",
+  "generated_at": "2026-11-23T11:23:31Z",
+  "head_commit": "990bd99",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -317,7 +317,7 @@
         "README.md",
         "ARCHITECTURE.md",
         "ROADMAP.md",
-        "CLAUDE.md"
+        "AGENTS.md"
       ],
       "status": "current",
       "title": "propagation \u2014 what is this and where do things live?",

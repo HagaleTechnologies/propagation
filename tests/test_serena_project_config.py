@@ -45,7 +45,7 @@ def test_values():
 
 
 def test_initial_prompt_names_claude_md_canon():
-    claude = (ROOT / "CLAUDE.md").read_text()
+    claude = (ROOT / "AGENTS.md").read_text()
     section = claude.split("## Documents (read in this order)", 1)[1].split("\n## ", 1)[0]
     docs = set(re.findall(r"`([\w./-]+\.(?:md|json))`", section))
     assert len(docs) >= 5

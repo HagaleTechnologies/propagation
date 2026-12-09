@@ -103,13 +103,13 @@ initial_prompt: |
   handles observation bias (a spot proves a path was open; its absence proves
   almost nothing).
 
-  Read CLAUDE.md first. Its "Documents (read in this order)" section is the
+  Read AGENTS.md first. Its "Documents (read in this order)" section is the
   canon: README.md (thesis, licensing, open/closed boundary), ARCHITECTURE.md
   (task formulation, data pipeline, features, modeling ladder, evaluation),
   docs/SPEC-labeling.md (the precise labeling methodology), the versioned public
   contract contracts/prediction-surface.v1.schema.json with
   docs/SPEC-contract-notes.md, and ROADMAP.md (milestones M0-M4 and acceptance
-  gates). CLAUDE.md's separate "Knowledge wiki" section points at wiki/INDEX.md
+  gates). AGENTS.md's separate "Knowledge wiki" section points at wiki/INDEX.md
   (accumulated gotchas/decisions; read the pages relevant to your task).
 
   Hard boundary: this repo must stay reproducible from PUBLIC data. Never import
