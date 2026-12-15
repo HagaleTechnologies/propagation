@@ -262,7 +262,7 @@ jobs:
         if: needs.check-pr-state.outputs.stale == 'false'
         # SHA-pinned, matching supply-chain.yml's own convention -- this repo's "Newly added
         # actions are pinned" required check enforces this for any new `uses:` reference.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
