@@ -8,9 +8,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-<<<<<<< HEAD
-    ignore:
-      - dependency-name: "HagaleTechnologies/sunto"
 
   # Python packages in pyproject.toml / uv.lock (PRO-20). Same shape as osint's
   # uv entry: weekly on Monday, minor and patch updates in one grouped PR, majors
@@ -28,5 +25,3 @@ updates:
       minor-and-patch:
         update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
-=======
->>>>>>> a898039c50100d5e3a2247721d2df1ed3b456cf2

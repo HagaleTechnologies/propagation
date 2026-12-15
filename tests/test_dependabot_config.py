@@ -28,5 +28,4 @@ def test_github_actions_entry_is_unchanged():
         "directory": "/",
         "schedule": {"interval": "weekly", "day": "monday"},
         "groups": {"actions": {"patterns": ["*"]}},
-        "ignore": [{"dependency-name": "HagaleTechnologies/sunto"}],
     }
