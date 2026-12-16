@@ -182,7 +182,7 @@ def _write_archive_day(
                 params=[batches],
             )
             daily.write_parquet(str(day_path), compression="zstd")
-            (count,) = conn.read_parquet(str(day_path)).aggregate("count(*)").fetchone()
+            ((count,),) = conn.read_parquet(str(day_path)).aggregate("count(*)").fetchall()
         return count
 
 
