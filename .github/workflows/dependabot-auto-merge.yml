@@ -32,16 +32,6 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # dependabot/fetch-metadata outputs are safe (controlled by GitHub, not user input)
-      - name: Auto-approve minor/patch updates
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-        run: |
-          gh pr review "$PR_URL" --approve --body "Auto-approved: ${UPDATE_TYPE} update for ${DEP_NAMES}"
-
       # Positive signal, not a negative exclusion: the native-queue admission gate for
       # dependabot[bot] requires THIS label to be present, rather than relying on
       # `needs-review`'s absence -- if this workflow is delayed or fails before reaching this
@@ -74,11 +64,11 @@ jobs:
       # custom Actions secrets (CODEX_REVIEW_PAT included) for any workflow run triggered by
       # dependabot[bot] -- CODEX_REVIEW_PAT expands to empty here, so using it would fail auth
       # for every single Dependabot PR. GITHUB_TOKEN is proven to work in this exact trigger
-      # context already (the approve/label steps above already write successfully with it).
+      # context already (the label step above already writes successfully with it).
       # This does mean the eventual merge-queue commit may be attributed to GITHUB_TOKEN rather
       # than CODEX_REVIEW_PAT, unlike the thagale/catalyst-cloud-connector[bot] admission path
-      # in auto-merge-trigger.yml -- accepted the same way this workflow's own approve/label
-      # actions already accept it, since no other credential is available here at all.
+      # in auto-merge-trigger.yml -- accepted the same way this workflow's own label
+      # action already accepts it, since no other credential is available here at all.
       - name: Admit the vetted PR to the native merge queue
         if: steps.metadata.outputs.update-type != 'version-update:semver-major'
         env:
