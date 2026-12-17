@@ -133,7 +133,9 @@ jobs:
     # 40302291006). Since #70 named this job apart from the required check, the job-level
     # skip left Dependabot PRs with no gate check at all.
     name: Codex review request (producer)
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false
+    # Fork PRs from untrusted authors never reach this job's secrets (CODEX_REVIEW_PAT, hagale-agent
+    # mint); same-repo heads (Catalyst, Dependabot, thagale) always pass.
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || github.event.pull_request.head.repo.full_name == github.repository)
     # Q-0068: secrets come from the main-only codex-review environment (pull_request_target
     # runs at main).
     environment:
@@ -380,6 +382,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PRE_EXISTING_TITLE: ${{ steps.create-check.outputs.pre_existing_title }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "CODEX_REVIEW_PAT not available -- skipping the request comment. A formal Codex review tied to this head still resolves the check normally via codex-review-response, once one lands."
@@ -415,7 +418,6 @@ jobs:
           # by its own distinctive title (pancetta HAG-80 round 16 fix, must stay
           # byte-identical to the failsafe's `output.title` below).
           PRE_EXISTING_STATUS="${{ steps.create-check.outputs.pre_existing_status }}"
-          PRE_EXISTING_TITLE="${{ steps.create-check.outputs.pre_existing_title }}"
           if [ "$PRE_EXISTING_STATUS" = "completed" ] && [ "$PRE_EXISTING_TITLE" != "Codex review request setup failed" ]; then
             echo "This head_sha's check-run was already completed before this request -- not marking this round genuine (no new commit landed)."
           else
@@ -627,7 +629,7 @@ jobs:
     # author.login -- these two APIs disagree on bot-actor login formatting (the webhook
     # payload reports the [bot]-suffixed form).
     if: |
-      github.event_name == 'issue_comment' && (github.event.comment.user.login == 'chatgpt-codex-connector' || github.event.comment.user.login == 'chatgpt-codex-connector[bot]') && github.event.issue.pull_request != null
+      github.event_name == 'issue_comment' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]' && github.event.issue.pull_request != null
     # Q-0068: secrets come from the main-only codex-review environment (issue_comment runs at main).
     environment:
       name: codex-review

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # Shared with auto-merge-trigger.yml's and queue-retry-handler.yml's own mutating jobs
     # (Codex P1, round 2 of this PR): this job's inline admission/disarm steps below are real
