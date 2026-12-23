@@ -13,7 +13,7 @@ column describes cell `i`. Rough sizes for 20k cells, 6 horizons: row-objects
 ~6 MB raw; columnar ~1.6 MB raw, ~250–400 kB gzipped — comfortably under
 Cloudflare KV's 25 MB value limit and cheap to ship to browsers. JSON Schema
 cannot express "all arrays have length `n_cells`"; that invariant is normative
-here and validated by the publisher's tests.
+here and checked by `propagation.contract` (see Validation and limits).
 
 **Integer quantization.** `p_open_pct` is 0–100 integer percent (calibration
 finer than 1% is illusory); SNR is integer dB. Halves payload vs floats and
@@ -52,6 +52,84 @@ the wire is assumed (serve with `Content-Encoding: gzip`).
   are promoted/mirrored into `dispensa` per that repo's ADR process; this repo
   remains the source of truth until then.
 
+## Validation and limits
+
+`python -m propagation.contract validate PATH [--now TIME]` checks one surface
+file. `PATH` is a file, or `-` for standard input; plain JSON and gzip are both
+accepted. In Python, `read_document(path)` does the bounded read and raises
+`Refused` with one problem, and `validate(document, now)` returns a list of
+typed problems (`kind`, JSON Pointer `path`, `message`) without reading a file
+or the clock. `exit_code(problems)` maps the list to the command's exit code.
+
+**Exit codes.** exit 0: valid. exit 1: refused (any problem other than
+staleness, including an unreadable file). exit 2: well formed but stale.
+exit 64: command-line usage error (so that 2 always means stale). The command
+prints at most 20 problems, each message cut to 300 characters.
+
+**Rules beyond the schema.** `validate()` runs these gates in order, and each
+gate stops the run when it finds a problem, so the schema walk only sees a
+document of bounded size:
+
+1. The document is an object, and `schema` equals
+   `propagation.prediction-surface.v1` (a wrong or missing value is
+   `wrong_version`).
+2. `n_cells` is a non-negative integer, `horizons_s` an array and `columns` an
+   object.
+3. The limits below (over the cell limit, the horizon-slot limit is not also
+   reported), then every `horizons_s` entry is an integer, because the schema's
+   `uniqueItems` check is quadratic on items it cannot sort.
+4. Shape: every array-valued member of `columns`, known or unknown, has
+   `n_cells` elements. Every row of `p_open_pct` and `snr_db_ft8eq_p50` has one
+   entry per horizon. Inner lengths of unknown additive columns are not
+   checked, because v1 does not say which of them are per-horizon.
+5. The JSON Schema walk, with `date-time` format checks on.
+6. Then, all reported together: `horizons_s` ascends; no cell repeats, where a
+   cell is the directional triple (`tx_field`, `rx_field`, `band`), so FN->JO
+   and JO->FN are different cells; `valid_from` is on a quarter hour (minute in
+   {0, 15, 30, 45}, seconds and microseconds both 0); `generated_at` is not
+   after `valid_until`; every time is UTC (offset zero: `Z`, `+00:00` and
+   `-00:00` pass, lower-case `t` and `z` pass, `+02:00` is refused).
+
+Unknown extra properties pass at every level, as additive evolution requires.
+
+**Staleness.** A surface is stale when `now > valid_until`, strictly. The
+command judges staleness only when `--now` is given (`--now now` reads the
+system clock), and only for a file with no other problem: a file that is both
+broken and out of date exits 1.
+
+**Limits.** Each byte limit is "smaller than": the reader asks `zlib` for at
+most `limit - produced` bytes and refuses when the output reaches the limit, so
+no more than 25,000,000 bytes are ever decompressed.
+
+| Limit | Value | Applies to |
+|---|---|---|
+| Compressed size | under 10,000,000 bytes | gzip input, as read |
+| Expanded size | under 25,000,000 bytes | the JSON text, after gzip if any |
+| Cells | `n_cells` at most 100,000, and no `columns` array longer than 100,000 | the document |
+| Horizon slots | `n_cells` × number of horizons at most 600,000 (an empty surface counts as 1 cell) | the document |
+
+Measurements behind them: 20,000 cells is 1.41 MB compact, 1.73 MB with default
+separators and 291 kB gzipped; 100,000 cells is 7.04 MB, 8.64 MB and 1.38 MB.
+The schema walk costs about 120 µs per cell, so the cell limit bounds it near
+13 s of CPU. The horizon-slot limit closes a case the other three miss: 60 cells
+× 86,401 horizons is 21 MB and took 85 s of schema time. 600,000 slots equals
+100,000 cells at the canonical 6 horizons. Deflate tops out near 1029:1, so a
+real surface is far below the compressed limit and a gzip bomb hits the
+expanded limit first.
+
+**Gzip and JSON rules.** Gzip is detected by its first two bytes (`1f 8b`), not
+the file name. The input must be exactly one complete gzip member: truncation,
+a second member and trailing bytes are refused, so the validator checks the
+same bytes a consumer's decoder sees. JSON text must be UTF-8 with no
+byte-order mark. `NaN`, `Infinity` and `-Infinity` are refused. Duplicate
+object keys are refused, because parsers disagree on which one wins. Nesting
+too deep to parse and integers longer than 4,300 digits are refused.
+
+**Examples.** `contracts/examples/index.json` lists pinned example files
+(valid, additive, abstaining, stale, wrong version, and one malformed file per
+rule) with the exit code and problems each one gives. Oversized cases are
+recipes in the index that the tests generate, not committed files.
+
 ## Consumer obligations (summary)
 
 1. Validate `schema` const before parsing.
@@ -59,3 +137,4 @@ the wire is assumed (serve with `Content-Encoding: gzip`).
 3. Treat `valid_until` as a hard staleness deadline.
 4. Render `null` as absence, missing cells as "not scored".
 5. Do not interpolate between horizons without labeling it as interpolation.
+6. Refuse a file that breaks a rule or limit in Validation and limits.

@@ -8,8 +8,8 @@ sources:
   - docs/SPEC-contract-notes.md
   - contracts/prediction-surface.v1.schema.json
 verified:
-  commit: 5c2dac7
-  date: 2026-07-07
+  commit: 721de23
+  date: 2026-12-23
 links:
   - overview
   - interface-prediction-surface
@@ -32,7 +32,8 @@ contracts/prediction-surface.v1.schema.json.
   `p_open_pct[i]` etc. describe cell `i`. Rough savings: ~1.6 MB raw,
   ~250–400 kB gzipped — comfortably under KV's 25 MB and cheap for browsers.
   JSON Schema cannot enforce the "all arrays have length `n_cells`" invariant;
-  that's a normative rule, validated by the publisher's tests.
+  that's a normative rule, checked by `propagation.contract` — see
+  docs/SPEC-contract-notes.md §"Validation and limits".
 
 **Integer quantization**: `p_open_pct` is 0–100 integer percent (calibration
 finer than 1% is illusory at this stage); SNR is integer dB. Halves payload

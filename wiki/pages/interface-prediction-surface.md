@@ -7,12 +7,15 @@ maintainer: agent
 sources:
   - contracts/prediction-surface.v1.schema.json
   - docs/SPEC-contract-notes.md
+  - src/propagation/contract/validate.py
+  - contracts/examples/index.json
 verified:
-  commit: 5c2dac7
-  date: 2026-07-07
+  commit: 721de23
+  date: 2026-12-23
 links:
   - overview
   - decision-prediction-contract
+  - gotcha-contract-validation
 ---
 This repo PRODUCES the `propagation.prediction-surface.v1` contract — a
 batch-published JSON surface of HF path-cell openness and expected SNR.
@@ -27,6 +30,15 @@ adoption question is dispensa Q-0029.
 - **Schema**: `contracts/prediction-surface.v1.schema.json` — discriminator
   field is `"schema": "propagation.prediction-surface.v1"`; validate this
   const before parsing anything.
+- **Validator**: `python -m propagation.contract validate PATH [--now TIME]`
+  (code in `src/propagation/contract/`; Python entry points `read_document`,
+  `validate`, `exit_code`). Exit codes: 0 valid, 1 refused, 2 well formed but
+  stale (only judged with `--now`), 64 usage error. Rules beyond the schema and
+  the size/cell limits are normative in docs/SPEC-contract-notes.md
+  §"Validation and limits". See [[gotcha-contract-validation]].
+- **Pinned examples**: `contracts/examples/index.json` lists each example file
+  with its expected exit code and problems; oversized cases are generated
+  recipes, not committed files.
 - **Encoding notes**: `docs/SPEC-contract-notes.md` — columnar parallel arrays,
   integer `p_open_pct` (0–100), integer SNR (FT8-equivalent dB, 100 W reference),
   null = abstain, sparse (missing cell ≠ closed). See [[decision-prediction-contract]].

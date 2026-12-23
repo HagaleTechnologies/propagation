@@ -1,0 +1,84 @@
+{
+  "schema": "propagation.prediction-surface.v1",
+  "generated_at": "2026-07-06T21:47:12Z",
+  "valid_from": "2026-07-06T21:45:00Z",
+  "valid_until": "2026-07-06T22:15:00Z",
+  "model": {
+    "id": "gbt-m2",
+    "version": "2026.07.03",
+    "trained_through": "2026-06-30"
+  },
+  "reference": {
+    "cell_scheme": "maidenhead-field",
+    "snr": "ft8eq-2500hz-100w"
+  },
+  "horizons_s": [
+    0,
+    3600,
+    10800,
+    21600,
+    43200,
+    86400
+  ],
+  "n_cells": 4,
+  "columns": {
+    "tx_field": [
+      "FN",
+      "JO",
+      "FN",
+      "EM"
+    ],
+    "rx_field": [
+      "JO",
+      "FN",
+      "JO",
+      "IO"
+    ],
+    "band": [
+      "20m",
+      "20m",
+      "15m",
+      "20m"
+    ],
+    "p_open_pct": [
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "confidence": [
+      2,
+      2,
+      1,
+      2
+    ]
+  }
+}

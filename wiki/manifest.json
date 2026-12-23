@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-23T11:23:31Z",
-  "head_commit": "990bd99",
+  "generated_at": "2026-12-21T11:27:16Z",
+  "head_commit": "721de23",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -91,7 +91,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:f7bb651f26a1ffee33a65631c871c98ec875e9d7506cdda4735ded33c8f3ed89",
+      "hash": "sha256:f1327c56f596b58f3e7265513804d84665363c85f0028e026301a17efae27d5c",
       "id": "decision-prediction-contract",
       "kind": "decision-digest",
       "links": [
@@ -107,8 +107,8 @@
       ],
       "status": "current",
       "title": "Why is the prediction surface columnar and integer-quantized?",
-      "verified_commit": "5c2dac7",
-      "verified_date": "2026-07-07",
+      "verified_commit": "721de23",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     },
     {
@@ -130,6 +130,29 @@
       "title": "What will bite you about the Codex gate and Dependabot PRs?",
       "verified_commit": "11a3818",
       "verified_date": "2026-11-01",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:3ce083ff92dc1994ca28dad44abbde09dbdf9194e0f3926348b64c8d137ba1e2",
+      "id": "gotcha-contract-validation",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-contract-validation.md",
+      "sources": [
+        "src/propagation/contract/schema.py",
+        "src/propagation/contract/read.py",
+        "src/propagation/contract/cli.py",
+        "tests/contract/_surfaces.py",
+        "pyproject.toml"
+      ],
+      "status": "current",
+      "title": "What will bite you about validating a prediction-surface file?",
+      "verified_commit": "721de23",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     },
     {
@@ -281,24 +304,27 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:a33071bcd2aa7a5f05c90a63bb06c70afa61e70654b107c5c13d72ce0d47d06f",
+      "hash": "sha256:37f5dba0c7f0ad5f8c6681c53a37b8d7c389130132c16e76f63aadbdf0ecc9dc",
       "id": "interface-prediction-surface",
       "kind": "interface",
       "links": [
         "overview",
-        "decision-prediction-contract"
+        "decision-prediction-contract",
+        "gotcha-contract-validation"
       ],
       "locked": false,
       "maintainer": "agent",
       "path": "pages/interface-prediction-surface.md",
       "sources": [
         "contracts/prediction-surface.v1.schema.json",
-        "docs/SPEC-contract-notes.md"
+        "docs/SPEC-contract-notes.md",
+        "src/propagation/contract/validate.py",
+        "contracts/examples/index.json"
       ],
       "status": "current",
       "title": "What contract does this repo expose for HF band-opening predictions?",
-      "verified_commit": "5c2dac7",
-      "verified_date": "2026-07-07",
+      "verified_commit": "721de23",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     },
     {
