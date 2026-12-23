@@ -1,4 +1,4 @@
-"""Live PSKReporter MQTT accumulator (PRO-9). Unlike WSPRnet/RBN's monthly/
+"""Live PSKReporter MQTT accumulator (PRO-9, PRO-26). Unlike WSPRnet/RBN's monthly/
 daily batch archives, PSKReporter has no public bulk-history download --
 `mqtt.pskreporter.info` is the only way to get it, so this module
 accumulates going forward rather than backfilling (ARCHITECTURE.md §3.2).
@@ -19,23 +19,51 @@ documentation page (2026-09-02), not assumed:
 `t_tx` (not `t`) is used as `ts`: it's the transmission's nominal cycle
 start, comparable across every station that reports the same transmission --
 the same role WSPRnet's decode-window timestamp plays. Falls back to `t` if
-`t_tx` is absent.
+`t_tx` is absent or null (`spot_time`).
 
-Resilience (PRO-9's "connection drop must not silently lose data" scenario):
-paho-mqtt's `loop_forever()` auto-reconnects on a dropped TCP connection
-(`reconnect_on_failure=True`, the default), and `on_connect` -- which
-re-subscribes -- fires again after every reconnect, so a network blip
-resumes streaming with no process restart. A *process* crash (not just a
-dropped socket) still needs external supervision (launchd/systemd) to
-restart the script -- that's a deployment concern, matching how
-ARCHITECTURE.md §7 already plans launchd for M4's serving/score.py, not
-something this module can guarantee on its own.
+Collector behaviour (PRO-26):
+
+- Connection. `run_forever` starts paho's threaded loop (`connect_async` plus
+  `loop_start`). paho's network thread retries the first connection and
+  reconnects after a drop, and `on_connect` re-subscribes every time, so a
+  network blip resumes streaming with no process restart.
+- Buffers. Each message joins the buffer for the UTC hour of its `t_tx` (or
+  `t`). There is one buffer per hour, so a late message from the previous
+  hour never forces a write. The network thread only parses JSON and appends
+  under a lock; all writes happen on the main thread.
+- Timer flush. Every `flush_interval_s` (default 120 s) the main loop writes
+  every buffered hour, oldest first. An hour change alone never writes. The
+  worst case from arrival to disk is one interval plus one tick plus the write.
+- Drop window. A message with no usable time, a time more than 10 minutes
+  ahead of the clock, or more than 2 hours behind it is dropped and counted in
+  `dropped` under its reason label.
+- Cap. At most `max_buffered_spots` (default 500,000) payloads stay buffered.
+  If writes keep failing, the oldest spots are dropped first and the count is
+  logged.
+- Atomic writes. Each hourly file is written to a dot-prefixed `.tmp` file in
+  the same directory and swapped in with `os.replace`, so a reader never sees
+  a half-written file. A failed write keeps the old file and the buffer.
+- Stop. The entry script (`scripts/run_pskreporter_accumulator.py`) turns
+  SIGTERM and SIGINT into `request_stop()`; `run_forever` then disconnects,
+  writes every buffered spot and returns how many it could not write.
+
+A *process* crash still needs external supervision (launchd/systemd) to
+restart the script. That is a deployment concern, matching how
+ARCHITECTURE.md §7 plans launchd for M4's serving/score.py. The reader rules
+and the measured feed lag are in
+docs/DECISIONS/0010-pskreporter-live-collector-flush.md.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
 import logging
+import math
+import os
+import secrets
+import threading
+import time
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -53,6 +81,12 @@ PSKR_MQTT_HOST = "mqtt.pskreporter.info"
 PSKR_MQTT_PORT_TLS = 1884
 PSKR_MQTT_PORT_TCP = 1883
 
+DEFAULT_FLUSH_INTERVAL_S = 120.0
+DEFAULT_MAX_BUFFERED_SPOTS = 500_000
+DEFAULT_TICK_S = 1.0
+MAX_AHEAD = dt.timedelta(minutes=10)
+MAX_BEHIND = dt.timedelta(hours=2)
+
 
 def pskr_topic(band: str = "+") -> str:
     """`band='+'` (default) subscribes to every band; pass a specific band
@@ -60,30 +94,71 @@ def pskr_topic(band: str = "+") -> str:
     return f"pskr/filter/v2/{band}/#"
 
 
-def parse_pskreporter_payload(payload: dict) -> dict | None:
+def spot_time(payload: object) -> dt.datetime | None:
+    """The one rule for a payload's usable time, shared by `ingest` and
+    `parse_pskreporter_payload`: `t_tx`, or `t` when `t_tx` is absent or
+    null. Returns None when the payload is not a dict, or the value is
+    missing, null, a bool, not finite, not convertible by `int()`, or outside
+    the platform's timestamp range."""
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("t_tx")
+    if raw is None:
+        raw = payload.get("t")
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, float) and not math.isfinite(raw):
+        return None
     try:
-        ts_epoch = payload.get("t_tx", payload.get("t"))
-        ts = dt.datetime.fromtimestamp(int(ts_epoch), tz=dt.timezone.utc)
+        return dt.datetime.fromtimestamp(int(raw), tz=dt.timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _optional_str(value: object) -> str | None:
+    """A grid field: missing or empty is None; anything but a string is a
+    type error the caller turns into a rejected payload."""
+    if not value:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"expected a string, got {type(value).__name__}")
+    return value
+
+
+def parse_pskreporter_payload(payload: dict) -> dict | None:
+    """One payload to one spot row, or None. Never raises: a payload with the
+    wrong types is skipped, so it cannot fail its hour's write on every retry."""
+    if not isinstance(payload, dict):
+        return None
+    ts = spot_time(payload)
+    if ts is None:
+        return None
+    try:
         freq_hz = int(payload["f"])
         snr = int(payload["rp"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    band = payload.get("b")
-    mode = payload.get("md")
-    dx_call = (payload.get("sc") or "").strip().upper()
-    de_call = (payload.get("rc") or "").strip().upper()
-    if not band or not mode or not dx_call or not de_call:
+        band = payload.get("b")
+        mode = payload.get("md")
+        dx_call = (payload.get("sc") or "").strip().upper()
+        de_call = (payload.get("rc") or "").strip().upper()
+        if not band or not mode or not dx_call or not de_call:
+            return None
+        if not isinstance(band, str):
+            return None
+        mode = mode.strip().upper()
+        dx_grid = _optional_str(payload.get("sl"))
+        de_grid = _optional_str(payload.get("rl"))
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
         return None
     return {
         "source": "pskreporter",
         "ts": ts,
         "band": band,
-        "mode": mode.strip().upper(),
+        "mode": mode,
         "freq_hz": freq_hz,
         "dx_call": dx_call,
         "de_call": de_call,
-        "dx_grid": (payload.get("sl") or None),
-        "de_grid": (payload.get("rl") or None),
+        "dx_grid": dx_grid,
+        "de_grid": de_grid,
         "dx_lat": None,
         "dx_lon": None,
         "de_lat": None,
@@ -103,17 +178,28 @@ class FlushResult:
     rejection_counts: dict[str, int] = field(default_factory=dict)
 
 
-class PSKReporterAccumulator:
-    """Buffers parsed spots in memory and flushes one hourly Parquet file per
-    UTC hour boundary crossed (matching ARCHITECTURE.md's lake partitioning
-    and PRO-9's "same on-disk format as the batch WSPRnet extracts"
-    requirement) -- QA/hygiene filtering and dedup_spots run once per flush,
-    same as the batch extractors, not per-message.
+def _utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
 
-    `on_flush` (default: write_hourly_parquet) is injectable so a caller can
-    redirect output or observe flushes in tests without touching disk or a
-    real MQTT broker -- construct with `client_factory` to inject a fake
-    paho.mqtt.client.Client-alike for the same reason.
+
+class PSKReporterAccumulator:
+    """Buffers raw payloads in memory, one buffer per UTC hour of the spot's
+    own time, and writes every buffered hour to its hourly Parquet file on a
+    timer (`flush_interval_s`), never on an hour change. The files keep
+    ARCHITECTURE.md's lake partitioning and PRO-9's "same on-disk format as
+    the batch WSPRnet extracts" requirement; QA/hygiene filtering and
+    dedup_spots run once per write, same as the batch extractors.
+
+    Threads: paho's network thread calls `_on_message`, which only parses JSON
+    and appends under `_lock`. `flush`, `flush_if_due` and `run_forever` run on
+    the main thread and hold `_lock` only for dictionary and deque operations,
+    never while a file is written. `request_stop` only sets a flag, so a
+    signal handler can call it.
+
+    `on_flush` (default: write_hourly_parquet), `client_factory` (a
+    paho.mqtt.client.Client-alike), `clock` (returns an aware UTC datetime) and
+    `sleep` are injectable so tests can drive the accumulator without disk, a
+    real broker or real time.
     """
 
     def __init__(
@@ -122,13 +208,42 @@ class PSKReporterAccumulator:
         band: str = "+",
         client_factory: Callable[[], mqtt.Client] | None = None,
         on_flush: Callable[[list[dict], dt.datetime, Path], FlushResult] | None = None,
+        *,
+        clock: Callable[[], dt.datetime] | None = None,
+        flush_interval_s: float = DEFAULT_FLUSH_INTERVAL_S,
+        max_buffered_spots: int = DEFAULT_MAX_BUFFERED_SPOTS,
+        tick_s: float = DEFAULT_TICK_S,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        if flush_interval_s <= 0:
+            raise ValueError(f"flush_interval_s must be positive, got {flush_interval_s}")
+        if max_buffered_spots < 1:
+            raise ValueError(f"max_buffered_spots must be at least 1, got {max_buffered_spots}")
+        if tick_s <= 0:
+            raise ValueError(f"tick_s must be positive, got {tick_s}")
         self.out_dir = Path(out_dir)
         self.band = band
-        self._buffer: list[dict] = []
-        self._buffer_hour: dt.datetime | None = None
         self._on_flush = on_flush or write_hourly_parquet
-        self.flush_results: list[FlushResult] = []
+        self._clock = clock or _utc_now
+        self.flush_interval = dt.timedelta(seconds=flush_interval_s)
+        self.max_buffered_spots = max_buffered_spots
+        self.tick_s = tick_s
+        self._sleep = sleep
+
+        # _lock guards _buffers, _buffered, dropped and _dropped_logged.
+        # _flush_lock serializes whole flushes so one hourly file is never
+        # written by two flushes at once.
+        self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
+        self._buffers: dict[dt.datetime, deque[dict]] = {}
+        self._buffered = 0
+        self.dropped: Counter[str] = Counter()
+        self._dropped_logged: Counter[str] = Counter()
+        self.failed_flushes = 0
+        self.flush_results: deque[FlushResult] = deque(maxlen=1000)
+        self._last_flush_at = self._clock()
+        self._stop_requested = False
+
         self._client = (client_factory or self._default_client)()
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
@@ -145,51 +260,182 @@ class PSKReporterAccumulator:
         client.subscribe(topic)
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None) -> None:
-        logger.warning("disconnected (reason_code=%s) -- loop_forever will auto-reconnect", reason_code)
+        logger.warning("disconnected (reason_code=%s); paho will reconnect", reason_code)
 
     def _on_message(self, client, userdata, msg) -> None:
+        """paho's network thread calls this; nothing may escape it."""
         try:
             payload = json.loads(msg.payload)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except Exception:
+            with self._lock:
+                self.dropped["malformed"] += 1
             return
-        self.ingest(payload)
+        try:
+            self.ingest(payload)
+        except Exception:
+            with self._lock:
+                self.dropped["ingest_error"] += 1
+                n = self.dropped["ingest_error"]
+            if n == 1 or n % 1000 == 0:
+                logger.exception("ingest failed (%d so far); message dropped", n)
 
-    def ingest(self, payload: dict) -> None:
-        """Handle one decoded JSON payload -- also the entry point tests use
+    def ingest(self, payload: object) -> bool:
+        """Buffer one decoded JSON payload under its own UTC hour, or drop and
+        count it. Returns True when buffered. Also the entry point tests use
         to drive the accumulator without a real MQTT message object."""
-        ts_epoch = payload.get("t_tx", payload.get("t"))
-        try:
-            hour = dt.datetime.fromtimestamp(int(ts_epoch), tz=dt.timezone.utc).replace(
-                minute=0, second=0, microsecond=0
+        now = self._clock()
+        ts = spot_time(payload)
+        if not isinstance(payload, dict):
+            reason = "malformed"
+        elif ts is None:
+            reason = "no_time"
+        elif ts - now > MAX_AHEAD:
+            reason = "too_far_ahead"
+        elif now - ts > MAX_BEHIND:
+            reason = "too_late"
+        else:
+            reason = ""
+        with self._lock:
+            if reason or ts is None:
+                self.dropped[reason or "no_time"] += 1
+                return False
+            hour = ts.replace(minute=0, second=0, microsecond=0)
+            buffer = self._buffers.get(hour)
+            if buffer is None:
+                buffer = self._buffers[hour] = deque()
+            buffer.append(payload)
+            self._buffered += 1
+            self._enforce_cap_locked()
+        return True
+
+    def _enforce_cap_locked(self) -> None:
+        """Drop the oldest hour's earliest arrivals until under the cap.
+        Caller holds `_lock`."""
+        while self._buffered > self.max_buffered_spots and self._buffers:
+            oldest = min(self._buffers)
+            buffer = self._buffers[oldest]
+            buffer.popleft()
+            self._buffered -= 1
+            self.dropped["buffer_cap"] += 1
+            if not buffer:
+                del self._buffers[oldest]
+
+    def buffered_count(self) -> int:
+        with self._lock:
+            return self._buffered
+
+    def buffered_by_hour(self) -> dict[dt.datetime, int]:
+        with self._lock:
+            return {hour: len(buffer) for hour, buffer in sorted(self._buffers.items())}
+
+    def flush(self) -> list[FlushResult]:
+        """Write every buffered hour, oldest first, and return the results of
+        the writes that succeeded ([] when nothing is buffered). Each hour's
+        batch is taken out of the buffer and written outside `_lock`; a
+        failed write puts it back ahead of anything that arrived meanwhile,
+        so the next flush retries it. Never raises."""
+        results: list[FlushResult] = []
+        with self._flush_lock:
+            with self._lock:
+                hours = sorted(self._buffers)
+            for hour in hours:
+                with self._lock:
+                    batch = self._buffers.pop(hour, None)
+                    if not batch:
+                        continue
+                    self._buffered -= len(batch)
+                n_batch = len(batch)
+                out_path = self.out_dir / f"pskreporter-{hour:%Y-%m-%dT%H}.parquet"
+                try:
+                    result = self._on_flush(list(batch), hour, out_path)
+                except Exception:
+                    with self._lock:
+                        self.failed_flushes += 1
+                        newer = self._buffers.get(hour)
+                        if newer:
+                            batch.extend(newer)
+                        self._buffers[hour] = batch
+                        self._buffered += n_batch
+                        self._enforce_cap_locked()
+                    logger.exception(
+                        "flush of %s failed; keeping %d spots buffered for the next try",
+                        out_path.name,
+                        n_batch,
+                    )
+                    continue
+                results.append(result)
+                self.flush_results.append(result)
+                logger.info(
+                    "wrote %s: %d buffered payloads, %d rows in file",
+                    out_path.name,
+                    n_batch,
+                    result.n_qualifying,
+                )
+            self._log_drops()
+        return results
+
+    def _log_drops(self) -> None:
+        with self._lock:
+            delta = self.dropped - self._dropped_logged
+            self._dropped_logged = Counter(self.dropped)
+        capped = delta.pop("buffer_cap", 0)
+        if capped:
+            logger.warning(
+                "buffer cap of %d spots reached: dropped the %d oldest spots",
+                self.max_buffered_spots,
+                capped,
             )
-        except (TypeError, ValueError):
-            hour = None
+        if delta:
+            logger.info(
+                "dropped %d messages since the last flush: %s",
+                sum(delta.values()),
+                dict(sorted(delta.items())),
+            )
 
-        if self._buffer_hour is not None and hour is not None and hour != self._buffer_hour:
-            self.flush()
-        if self._buffer_hour is None:
-            self._buffer_hour = hour
-        self._buffer.append(payload)
+    def flush_if_due(self) -> list[FlushResult]:
+        """Flush when `flush_interval` has passed since the last timer flush.
+        A clock that stepped backwards counts as due, so an NTP correction
+        cannot stall flushing."""
+        now = self._clock()
+        if self._last_flush_at <= now < self._last_flush_at + self.flush_interval:
+            return []
+        self._last_flush_at = now
+        return self.flush()
 
-    def flush(self) -> FlushResult | None:
-        if not self._buffer:
-            return None
-        hour = self._buffer_hour or dt.datetime.now(dt.timezone.utc).replace(
-            minute=0, second=0, microsecond=0
-        )
-        out_path = self.out_dir / f"pskreporter-{hour:%Y-%m-%dT%H}.parquet"
-        result = self._on_flush(self._buffer, hour, out_path)
-        self.flush_results.append(result)
-        self._buffer = []
-        self._buffer_hour = None
-        return result
+    def request_stop(self) -> None:
+        """Ask `run_forever` to stop within about one tick. Only sets a flag
+        and takes no lock, so it is safe to call from a signal handler."""
+        self._stop_requested = True
 
-    def run_forever(self) -> None:  # pragma: no cover -- network loop, not unit-tested
-        self._client.connect(PSKR_MQTT_HOST, PSKR_MQTT_PORT_TLS)
+    def run_forever(self) -> int:
+        """Stream until `request_stop()`, flushing on the timer, then
+        disconnect, write everything still buffered and return how many spots
+        could not be written (0 on a clean stop)."""
+        self._client.connect_async(PSKR_MQTT_HOST, PSKR_MQTT_PORT_TLS)
+        self._client.loop_start()
         try:
-            self._client.loop_forever()
+            while not self._stop_requested:
+                self._sleep(self.tick_s)
+                self.flush_if_due()
         finally:
+            for step in (self._client.disconnect, self._client.loop_stop):
+                try:
+                    step()
+                except Exception:
+                    logger.exception("%s failed during shutdown", getattr(step, "__name__", step))
             self.flush()
+        left = self.buffered_count()
+        if left:
+            by_hour = {f"{hour:%Y-%m-%dT%H}": n for hour, n in self.buffered_by_hour().items()}
+            logger.error("shutdown: %d buffered spots could not be written (by hour: %s)", left, by_hour)
+        return left
+
+
+def _temp_path_for(out_path: Path) -> Path:
+    """A temporary name in the hourly file's own directory that readers never
+    match: it starts with '.' (not 'pskreporter-') and ends in '.tmp' (not
+    '.parquet')."""
+    return out_path.with_name(f".{out_path.stem}.{secrets.token_hex(4)}.tmp")
 
 
 def write_hourly_parquet(raw_payloads: list[dict], hour: dt.datetime, out_path: Path) -> FlushResult:
@@ -223,7 +469,15 @@ def write_hourly_parquet(raw_payloads: list[dict], hour: dt.datetime, out_path: 
         # this concat even when both frames are nominally SPOT_SCHEMA-shaped.
         existing = normalize_spot_columns(pl.read_parquet(out_path))
         spots = dedup_spots(pl.concat([existing, normalize_spot_columns(spots)], how="vertical_relaxed"))
-    spots.write_parquet(out_path)
+    # Write beside the target, then swap it in: a reader sees the old file or
+    # the new one, never a half-written one, and a failed write leaves the old
+    # file as it was.
+    tmp_path = _temp_path_for(out_path)
+    try:
+        spots.write_parquet(tmp_path)
+        os.replace(tmp_path, out_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     return FlushResult(
         hour=hour,
