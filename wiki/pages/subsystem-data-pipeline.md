@@ -9,7 +9,7 @@ sources:
   - docs/DECISIONS/0008-live-spaceweather-frame.md
   - src/propagation/data/spaceweather.py
 verified:
-  commit: 15c6b55
+  commit: ee826c7
   date: 2026-12-23
 links:
   - overview
