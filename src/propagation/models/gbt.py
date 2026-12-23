@@ -285,15 +285,18 @@ class GBTModel:
         y_fit, y_tail = y[:n_fit], y[n_fit:]
         w_fit, w_tail = w[:n_fit], w[n_fit:]
 
-        # Passing _LGB_PARAMS pins the binning sampler's seed (data_random_seed
-        # follows `seed`); LightGBM samples at most 200,000 rows for binning.
+        # LightGBM samples at most 200,000 rows for binning. Its Sequence sampler
+        # reads only dataset parameters (Dataset.get_params()), which drop `seed`,
+        # so data_random_seed is set here; without it the sampler runs at
+        # LightGBM's default data_random_seed of 1 whatever `seed` says.
+        dataset_params = {**_LGB_PARAMS, "data_random_seed": _LGB_PARAMS["seed"]}
         train_set = lgb.Dataset(
             _ParquetSequence(paths, (0, n_fit)), label=y_fit, weight=w_fit,
-            feature_name=FEATURE_COLUMNS, params=_LGB_PARAMS,
+            feature_name=FEATURE_COLUMNS, params=dataset_params,
         )
         tail_seq = _ParquetSequence(paths, (n_fit, n))
         valid_set = lgb.Dataset(
-            tail_seq, label=y_tail, weight=w_tail, reference=train_set, params=_LGB_PARAMS,
+            tail_seq, label=y_tail, weight=w_tail, reference=train_set, params=dataset_params,
         )
         booster = lgb.train(
             _LGB_PARAMS, train_set, num_boost_round=2000, valid_sets=[valid_set],

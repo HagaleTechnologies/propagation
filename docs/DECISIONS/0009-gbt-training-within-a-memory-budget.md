@@ -69,11 +69,14 @@ about 0.18x the legacy leg's extrapolated peak.
 5. `scripts/eval_m3.py` logs `peak_rss_mib=` after each GBT fit and at the
    end of the run (`propagation.memory.peak_rss_mib`).
 
-Training parameters are unchanged. Passing `_LGB_PARAMS` to the Parquet
-path's Datasets pins the binning sampler's seed. Below LightGBM's
-200,000-row binning sample the two paths give identical models (the 200k-row
-test shows a held-out log-loss delta of 0.000000); above it they sample
-different rows, so tests compare quality, not bytes.
+Training parameters are unchanged. The Parquet path's Datasets set
+`data_random_seed` to `_LGB_PARAMS["seed"]` (42), which fixes the rows the
+binning sampler picks. LightGBM's Sequence sampler reads only dataset
+parameters and `seed` is not one, so without this setting it would sample
+at LightGBM's default `data_random_seed` of 1 whatever `seed` says. Below
+LightGBM's 200,000-row binning sample the two paths give identical models
+(the 200k-row test shows a held-out log-loss delta of 0.000000); above it
+they sample different rows, so tests compare quality, not bytes.
 
 ## Ticket steps not taken
 

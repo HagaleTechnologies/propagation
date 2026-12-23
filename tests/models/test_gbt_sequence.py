@@ -153,6 +153,24 @@ def test_train_dataset_covers_only_fit_rows(tmp_path, monkeypatch):
     assert np.array_equal(probe(tail_seq, slice(0, 1))[0], X[n - n_tail])
 
 
+def test_parquet_fit_sets_binning_sampler_seed(tmp_path, monkeypatch):
+    """LightGBM's Sequence sampler takes its seed from Dataset.get_params(),
+    which drops `seed`; the Parquet path must set data_random_seed itself."""
+    datasets = []
+
+    class RecordingDataset(gbt.lgb.Dataset):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            datasets.append(self)
+
+    monkeypatch.setattr(gbt.lgb, "Dataset", RecordingDataset)
+    GBTModel().fit(parquet_paths=_write_parts(_canary(), [3_000, 3_000], tmp_path))
+
+    assert len(datasets) == 2
+    for ds in datasets:
+        assert ds.get_params().get("data_random_seed") == gbt._LGB_PARAMS["seed"]
+
+
 def test_dense_fit_still_sorts_unsorted_frames():
     frame = _canary().sample(fraction=1.0, shuffle=True, seed=23)
     assert not frame["window_start"].is_sorted()

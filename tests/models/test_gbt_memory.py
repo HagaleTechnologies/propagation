@@ -70,10 +70,6 @@ def _assert_ratio(tmp_path: Path, n_rows: int) -> None:
     assert peak_batch <= 0.5 * peak_legacy, figures
 
 
-@pytest.mark.skipif(
-    available_memory_mib() < 4 * 1024,
-    reason="the legacy leg peaks near 2.5 GB at 1M rows; needs a 4 GiB memory limit",
-)
 def test_fit_memory_ratio_1m(tmp_path):
     _assert_ratio(tmp_path, 1_000_000)
 
