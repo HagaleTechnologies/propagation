@@ -576,3 +576,39 @@ def test_swpc_feed_urls():
 def test_no_network_guard_blocks_real_requests():
     with pytest.raises(AssertionError, match="network call attempted"):
         httpx.Client().get("https://services.swpc.noaa.gov/products/kyoto-dst.json")
+
+
+def test_module_main_prints_feed_status(monkeypatch, capsys):
+    real_client = httpx.Client
+
+    def factory(**kwargs):
+        return real_client(transport=httpx.MockTransport(
+            _handler({"dst": lambda r: httpx.Response(503)})
+        ))
+
+    monkeypatch.setattr(spaceweather.httpx, "Client", factory)
+    spaceweather._main()
+    out = capsys.readouterr().out
+    assert "kp: ok, newest" in out
+    assert "dst: failed (HTTPStatusError: " in out
+    assert out.rstrip().endswith("missing: dst")
+
+
+def test_overflowing_and_deeply_nested_feeds_are_isolated():
+    payloads = _fixture_payloads()
+    payloads["kp"] = [{"time_tag": "2026-12-22T06:00:00", "Kp": 10**400}]
+    payloads["dst"] = [{"time_tag": "9999-12-31T23:00:00", "dst": 5}]
+    result = spaceweather.build_live_frame(payloads, AS_OF)
+    assert result.feeds["kp"].ok is True and result.feeds["kp"].newest is None
+    assert result.feeds["dst"].ok is False
+    assert result.feeds["dst"].error.startswith("OverflowError")
+    assert result.missing == ("kp", "dst")
+
+    nested = b"[" * 100_000 + b"]" * 100_000
+    ok = _all_ok()
+    with _client({"dst": lambda r: httpx.Response(200, content=nested)}) as client:
+        fetched = spaceweather.fetch_swpc_live(AS_OF, client=client)
+    assert fetched.feeds["dst"].ok is False
+    assert fetched.missing == ("dst",)
+    for col in ("kp", "f107", "bz_gsm", "solar_wind_speed"):
+        assert fetched.frame[col].equals(ok.frame[col])

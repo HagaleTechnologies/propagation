@@ -71,8 +71,9 @@ All parsing is in the pure `build_live_frame`.
 
 Train/serve differences remain and are accepted:
 
-- Live Kp is SWPC's estimate, and Kyoto revises Dst after each hour. The OMNI2
-  archive later holds definitive values, which can differ.
+- Live Kp and Dst are provisional: Kp is SWPC's estimate, and Kyoto revises
+  Dst after each hour. The OMNI2 archive later holds definitive values, which
+  can differ.
 - Live Kp is 3 to 6 hours old, because a block is used only once it has ended.
 - Live F10.7 is the previous day's value until the 20:00 UTC reading is out
   (about 20:50 UTC).

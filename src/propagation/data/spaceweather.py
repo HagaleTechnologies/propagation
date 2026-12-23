@@ -207,7 +207,10 @@ def _live_value(v: Any, column: str) -> float | None:
     bools are never coerced."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    v = float(v)
+    try:
+        v = float(v)
+    except OverflowError:  # a JSON integer too large for a float
+        return None
     if not math.isfinite(v):
         return None
     lo, hi, inclusive = _LIVE_BOUNDS[column]
@@ -376,7 +379,7 @@ def build_live_frame(
         else:
             try:
                 series, newest = parsers[col](payloads[col])
-            except (ValueError, KeyError, TypeError) as exc:
+            except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
                 error = _one_line(exc)
                 series, newest = {}, None
         series = {t: v for t, v in series.items() if t <= grid_end}
@@ -439,9 +442,10 @@ def fetch_swpc_live(
     the columns with no value. A dead feed leaves its column null and never
     stops the others.
 
-    Provisional values: live Kp is SWPC's estimate and Kyoto revises Dst
-    after each hour; the OMNI2 archive later holds definitive values, which
-    can differ. Train/serve differences that follow are in ADR 0008.
+    Live Kp and Dst are provisional: live Kp is SWPC's estimate and Kyoto
+    revises Dst after each hour; the OMNI2 archive later holds definitive
+    values, which can differ. Train/serve differences that follow are in
+    ADR 0008.
 
     Finished periods only: an hour (or Kp block) is used once it has ended
     by `as_of`, so the newest row is the hour before `as_of`'s hour, 1 to 2
@@ -469,9 +473,26 @@ def fetch_swpc_live(
                         resp.iter_bytes(), max_bytes=max_bytes, deadline_at=deadline_at,
                     )
                 payloads[col] = json.loads(body)
-            except (httpx.HTTPError, LiveFeedError, ValueError) as exc:
+            except (httpx.HTTPError, LiveFeedError, ValueError, RecursionError) as exc:
                 errors[col] = _one_line(exc)
     finally:
         if owns_client:
             client.close()
     return build_live_frame(payloads, as_of, errors)
+
+
+def _main() -> None:
+    """Smoke check against the live service:
+    `python -m propagation.data.spaceweather` prints each feed's status."""
+    result = fetch_swpc_live(datetime.now(timezone.utc))
+    print(f"as_of {result.as_of.isoformat()}: {len(result.frame)} hourly rows")
+    for col, st in result.feeds.items():
+        state = "ok" if st.ok else f"failed ({st.error})"
+        newest = st.newest.isoformat() if st.newest else "none"
+        print(f"{col}: {state}, newest {newest}")
+    if result.missing:
+        print("missing: " + ", ".join(result.missing))
+
+
+if __name__ == "__main__":
+    _main()
