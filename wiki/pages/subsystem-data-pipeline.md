@@ -6,9 +6,11 @@ status: current
 maintainer: agent
 sources:
   - ARCHITECTURE.md
+  - docs/DECISIONS/0008-live-spaceweather-frame.md
+  - src/propagation/data/spaceweather.py
 verified:
-  commit: 5c2dac7
-  date: 2026-07-07
+  commit: ee826c7
+  date: 2026-12-23
 links:
   - overview
   - gotcha-open-closed-boundary
@@ -40,6 +42,15 @@ ARCHITECTURE.md §3.1 for the full schema table.
 - `extract-rbn` — RBN daily CSV zip archives (public, 2009–present)
 - `extract-pskreporter` — live MQTT subscriber, accumulates going forward
 - `extract-cqdx` (**optional, private**) — cqdx R2 archive via S3-compatible API
+
+**Space weather sources**: training reads NASA's OMNI2 archive
+(`fetch_omni2_range`); live serving reads NOAA SWPC's real-time feeds
+(`fetch_swpc_live`), both in `src/propagation/data/spaceweather.py` and both
+in the same hourly frame shape, so the feature code is shared. The live rules
+(finished periods only, active spacecraft only, provisional Kp and Dst) are in
+docs/DECISIONS/0008-live-spaceweather-frame.md. The live frame ends 1 to 2
+hours behind `as_of`, which the 1-hour feature tolerance does not bridge;
+that gap is tracked in PRO-34.
 
 **Cross-source dedup**: key `(dx_call, de_call, band, mode, window)`;
 source priority `wsprnet > rbn > pskreporter > cqdx`. Applied before labeling

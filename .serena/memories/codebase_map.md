@@ -19,8 +19,11 @@ onboarding output when a session with the Serena MCP server runs onboarding.
   with inverse-rate `sample_weight`. matrix.py (`build_feature_matrix`) assembles
   solar.py, spaceweather.py, geometry.py and history.py features.
 - models/ — climatology.py (`ClimatologyModel`), gbt.py (`GBTModel`: LightGBM +
-  isotonic calibration), p533.py (`P533Model`, wraps the vendored ITURHFProp
-  binary), p533_build.py (the `build-p533` console script).
+  isotonic calibration), calibration.py (`IsotonicCalibrator`, JSON thresholds
+  applied with np.interp), confidence.py (`ConfidenceTiers`, per-cell training
+  label counts), bundle.py (`ModelBundle`, pickle-free, SHA-256 verified model
+  bundle), p533.py (`P533Model`, wraps the vendored ITURHFProp binary),
+  p533_build.py (the `build-p533` console script).
 - eval/ — splits.py (`blocked_time_series_folds`, >=48h gap), metrics.py (Brier,
   log-loss, reliability, PR-AUC), stratify.py (storm/quiet windows from Kp),
   report.py (`write_headline_report`).
@@ -28,8 +31,8 @@ onboarding output when a session with the Serena MCP server runs onboarding.
 
 ## Elsewhere
 
-- scripts/ — entry points (run_m0.py, eval_m1.py..eval_m3.py,
-  run_pskreporter_accumulator.py and others); operational tooling, not library code.
+- scripts/ — entry points (run_m0.py, eval_m1.py..eval_m3.py, train_bundle.py
+  (trains and saves a model bundle), run_pskreporter_accumulator.py and others); operational tooling, not library code.
 - tests/ — mirrors the package layout; fixtures in tests/fixtures/.
 - contracts/ — prediction-surface.v1 JSON schema (the only cqdx integration surface).
 - baselines/p533/upstream/ — vendored ITU ITURHFProp C/Fortran. Never edited;

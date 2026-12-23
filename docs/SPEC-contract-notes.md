@@ -52,6 +52,7 @@ the wire is assumed (serve with `Content-Encoding: gzip`).
   are promoted/mirrored into `dispensa` per that repo's ADR process; this repo
   remains the source of truth until then.
 
+<<<<<<< HEAD
 ## Validation and limits
 
 `python -m propagation.contract validate PATH [--now TIME]` checks one surface
@@ -130,6 +131,51 @@ too deep to parse and integers longer than 4,300 digits are refused.
 (valid, additive, abstaining, stale, wrong version, and one malformed file per
 rule) with the exit code and problems each one gives. Oversized cases are
 recipes in the index that the tests generate, not committed files.
+=======
+## Model identity and confidence tiers
+
+Every surface traces to one training run through a **model bundle**
+(manifest schema `propagation.model-bundle.v1`, written by
+`scripts/train_bundle.py` via `propagation.models.bundle.ModelBundle`).
+
+- **`model` object.** The surface's `model` is copied unchanged from the
+  bundle manifest's `model` object, which has exactly the contract's keys.
+  A publisher never computes these values itself.
+  - `model.id` — the model family, `gbt` (`GBTModel.model_id`).
+  - `model.version` — by default the UTC date of the training run as
+    `YYYY.MM.DD` (override with `--version`). The bundle directory is
+    `<id>-<version>` and an existing one is never overwritten, so one
+    version is one training run.
+  - `model.trained_through` — the UTC date of the latest training label
+    `window_start`, calibration tail included (every label row goes to
+    `fit`, which splits off the early-stopping/calibration tail). Spots are
+    cut at the end of the inclusive `--train-end` date before receiver
+    uptime is built, because uptime pads each spot 30 minutes before its
+    window and a later spot would otherwise create earlier negatives. The
+    value is computed from the data, so it is earlier than `--train-end`
+    when the data ends early; the requested date is kept separately in the
+    manifest's `training.requested_end_date`.
+- **`confidence` tier per cell.** `n_labels` is the number of training
+  label rows (positive and negative) for the cell `(tx_field, rx_field,
+  band)`, counted on the unsampled labels of the training folds only — never
+  evaluation data.
+  - Tier 0: `n_labels < 100`, or the cell (including its band) is absent
+    from the bundle's table.
+  - Tier 1: `100 <= n_labels < 1000`.
+  - Tier 2: `n_labels >= 1000`.
+  - The default cut points are 100 and 1000. A cell holds at most 96 label
+    rows a day, so 100 is about one fully active day and 1000 about ten;
+    counts scale with the training window. The cut points are stored in the
+    manifest's `confidence.cut_points` (the table in `confidence.json`) and
+    a publisher uses the bundle's values, so a later bundle can change them
+    without a schema change.
+- **Integrity.** The manifest holds a SHA-256 for every bundle file except
+  itself, and the loader verifies every hash, refuses missing, unlisted or
+  symlinked files, and checks each booster's tree count before parsing
+  anything. Nothing in a bundle is a pickle. This guards against
+  corruption and accidental edits, not against a deliberate rewrite of the
+  manifest and the files together (bundles are not signed).
+>>>>>>> c53a619f913519dbee241e6f4735adcd027eb86e
 
 ## Consumer obligations (summary)
 

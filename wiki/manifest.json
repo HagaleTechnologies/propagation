@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-23T11:23:31Z",
-  "head_commit": "990bd99",
+  "generated_at": "2026-12-23T09:22:57Z",
+  "head_commit": "f5521c6",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -198,6 +198,28 @@
       "visibility": "private"
     },
     {
+      "hash": "sha256:b342463888e1851a9569957cd36a7ec3f476acd25f977d073220a41e4942a5e2",
+      "id": "gotcha-model-bundles",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface",
+        "gotcha-eval-rules"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-model-bundles.md",
+      "sources": [
+        "src/propagation/models/bundle.py",
+        "scripts/train_bundle.py",
+        "src/propagation/features/uptime.py"
+      ],
+      "status": "current",
+      "title": "What will bite you about saving a model and cutting training data at an end date?",
+      "verified_commit": "721de23",
+      "verified_date": "2026-12-23",
+      "visibility": "private"
+    },
+    {
       "hash": "sha256:431e4f8f73949b6841fa6239e6b1c101582876dbd897f427096ca6b0e22dec43",
       "id": "gotcha-open-closed-boundary",
       "kind": "gotcha",
@@ -326,7 +348,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:ab20418f5637d6996e7015d7e3862145335d811d112ce51aae19f0d0f003fad4",
+      "hash": "sha256:9ea04f0996ab0178747266e7eb9348bc9e3764f8a531c2543c2b7dc87ee25487",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [
@@ -337,12 +359,14 @@
       "maintainer": "agent",
       "path": "pages/subsystem-data-pipeline.md",
       "sources": [
-        "ARCHITECTURE.md"
+        "ARCHITECTURE.md",
+        "docs/DECISIONS/0008-live-spaceweather-frame.md",
+        "src/propagation/data/spaceweather.py"
       ],
       "status": "current",
       "title": "How does the data pipeline work and why is it pluggable?",
-      "verified_commit": "5c2dac7",
-      "verified_date": "2026-07-07",
+      "verified_commit": "ee826c7",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     }
   ],

@@ -1,5 +1,7 @@
 /data/
 /reports/
+# Model bundles are build output (scripts/train_bundle.py); default location is data/bundles/
+/bundles/
 .venv/
 __pycache__/
 *.pyc

@@ -162,11 +162,16 @@ optional:
 
 From NOAA SWPC (public JSON/FTP): Kp (3-hourly, definitive + est), F10.7
 (daily), GOES X-ray flux (1-min, for flare/SID features), solar wind
-speed/density/Bz from DSCOVR (1-min). Optional later: GIRO ionosonde foF2/MUF
-via DIDBase for assimilation-style features. All resampled onto the 15-minute
-window grid with explicit as-of-time semantics (only values *available at
-prediction time* — Kp is published with delay; use the estimated series, not
-the definitive one, for anything feeding a forecast feature).
+speed/density/Bz from SWPC's real-time solar wind (RTSW) one-minute files,
+using the spacecraft SWPC marks `active` (`SOLAR1` on 2026-12-22). Optional
+later: GIRO ionosonde foF2/MUF via DIDBase for assimilation-style features.
+All resampled onto the 15-minute window grid with explicit as-of-time
+semantics (only values *available at prediction time* — Kp is published with
+delay; use the estimated series, not the definitive one, for anything feeding
+a forecast feature). Training reads the OMNI2 archive (`fetch_omni2_range`);
+live serving reads SWPC (`fetch_swpc_live`), both in
+`src/propagation/data/spaceweather.py`, with the live rules in
+docs/DECISIONS/0008-live-spaceweather-frame.md.
 
 ## 4. Feature engineering
 
@@ -301,7 +306,7 @@ propagation/
 │   └── p533/                     # vendored ITURHFProp source + build script + CLI wrapper
 ├── src/propagation/
 │   ├── data/                     # extractors: wsprnet.py, rbn.py, pskreporter.py,
-│   │   │                         #   cqdx_r2.py (optional), swpc.py, base.py (interface)
+│   │   │                         #   cqdx_r2.py (optional), spaceweather.py, base.py (interface)
 │   │   └── lake.py               # partitioning, DuckDB view registry
 │   ├── features/                 # geometry.py, solar.py, spaceweather.py,
 │   │                             #   history.py, labels.py (incl. uptime/negatives)
