@@ -1,29 +1,15 @@
-import json
-
 import numpy as np
 import polars as pl
 import pytest
+from sklearn.isotonic import IsotonicRegression
 
+from propagation.features.matrix import FEATURE_COLUMNS
 from propagation.models.gbt import GBTModel
 
 
-def _synthetic_features(n=2000, seed=0):
-    rng = np.random.default_rng(seed)
-    from propagation.features.matrix import FEATURE_COLUMNS
-    data = {c: rng.normal(size=n) for c in FEATURE_COLUMNS}
-    # make `open` a real (noisy) function of the first feature so the model
-    # has something learnable to fit, not pure noise.
-    first_col = FEATURE_COLUMNS[0]
-    logit = data[first_col] * 2.0
-    p = 1 / (1 + np.exp(-logit))
-    data["open"] = (rng.uniform(size=n) < p).astype(int)
-    data["sample_weight"] = np.ones(n)
-    return pl.DataFrame(data)
-
-
-def test_fit_predict_roundtrip_beats_a_coinflip():
-    train = _synthetic_features(n=3000, seed=1)
-    test = _synthetic_features(n=1000, seed=2)
+def test_fit_predict_roundtrip_beats_a_coinflip(synthetic_features):
+    train = synthetic_features(n=3000, seed=1)
+    test = synthetic_features(n=1000, seed=2)
     model = GBTModel().fit(train)
     pred = model.predict(test)
     assert "p_open" in pred.columns
@@ -34,30 +20,50 @@ def test_fit_predict_roundtrip_beats_a_coinflip():
     assert brier < 0.25  # a coinflip (p=0.5 always) scores exactly 0.25 on balanced-ish data
 
 
-def test_save_load_roundtrip(tmp_path):
-    train = _synthetic_features(n=1000, seed=3)
-    model = GBTModel().fit(train)
-    path = tmp_path / "model"
-    model.save(path)
-    loaded = GBTModel.load(path)
-    test = _synthetic_features(n=200, seed=4)
-    pred_a = model.predict(test)["p_open"].to_numpy()
-    pred_b = loaded.predict(test)["p_open"].to_numpy()
-    np.testing.assert_allclose(pred_a, pred_b, rtol=1e-6)
-
-
-def test_load_rejects_feature_column_drift(tmp_path):
-    train = _synthetic_features(n=500, seed=5)
-    model = GBTModel().fit(train)
-    path = tmp_path / "model"
-    model.save(path)
-    meta = json.loads((path / "meta.json").read_text())
-    meta["feature_columns"] = meta["feature_columns"][:-1]  # simulate drift
-    (path / "meta.json").write_text(json.dumps(meta))
-    with pytest.raises(ValueError, match="feature"):
-        GBTModel.load(path)
-
-
 def test_predict_before_fit_raises():
     with pytest.raises(RuntimeError):
         GBTModel().predict(pl.DataFrame())
+
+
+def test_predict_uses_stored_best_iteration(synthetic_features):
+    """PRO-27 AC6: the stored early-stopping round, not the booster's own
+    best_iteration (-1 after a load), decides how many trees predict."""
+    model = GBTModel().fit(synthetic_features(n=2000, seed=3))
+    assert model.best_iteration == model.num_trees
+    k = max(1, model.num_trees // 2)
+    assert k < model.num_trees
+    truncated = GBTModel.from_parts(model.booster, model.calibrator, best_iteration=k)
+    test = synthetic_features(n=300, seed=4)
+    X = test.select(FEATURE_COLUMNS).to_numpy()
+    expected = model.calibrator.predict(model.booster.predict(X, num_iteration=k))
+    got = truncated.predict(test)["p_open"].to_numpy()
+    assert np.array_equal(got, expected)
+    assert not np.array_equal(got, model.predict(test)["p_open"].to_numpy())
+
+
+def test_fitted_predictions_equal_sklearn_calibration(synthetic_features):
+    """PRO-27 AC13: the JSON calibrator changes no prediction -- a fitted
+    model's p_open equals scikit-learn's IsotonicRegression fitted on the
+    same tail rows and applied to the same raw scores."""
+    train = synthetic_features(n=2000, seed=5)
+    model = GBTModel().fit(train)
+    n_tail = max(1, int(train.height * 0.15))
+    tail = train.tail(n_tail)
+    X_tail = tail.select(FEATURE_COLUMNS).to_numpy()
+    iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
+    iso.fit(
+        model.booster.predict(X_tail, num_iteration=model.best_iteration),
+        tail["open"].cast(float).to_numpy(),
+        sample_weight=tail["sample_weight"].to_numpy(),
+    )
+    test = synthetic_features(n=1000, seed=6)
+    X = test.select(FEATURE_COLUMNS).to_numpy()
+    expected = iso.predict(model.booster.predict(X, num_iteration=model.best_iteration))
+    assert np.array_equal(model.predict(test)["p_open"].to_numpy(), expected)
+
+
+def test_from_parts_rejects_bad_round(synthetic_features):
+    model = GBTModel().fit(synthetic_features(n=1000, seed=7))
+    for bad in (0, model.booster.current_iteration() + 1):
+        with pytest.raises(ValueError, match="best_iteration"):
+            GBTModel.from_parts(model.booster, model.calibrator, best_iteration=bad)
