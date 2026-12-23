@@ -1,6 +1,11 @@
 {
+<<<<<<< HEAD
   "generated_at": "2026-12-21T11:27:16Z",
   "head_commit": "721de23",
+=======
+  "generated_at": "2026-12-23T04:11:42Z",
+  "head_commit": "ee826c7",
+>>>>>>> d2e48bdbdcc081517f23bdd9820b6386eeffa39d
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -348,7 +353,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:ab20418f5637d6996e7015d7e3862145335d811d112ce51aae19f0d0f003fad4",
+      "hash": "sha256:9ea04f0996ab0178747266e7eb9348bc9e3764f8a531c2543c2b7dc87ee25487",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [
@@ -359,12 +364,14 @@
       "maintainer": "agent",
       "path": "pages/subsystem-data-pipeline.md",
       "sources": [
-        "ARCHITECTURE.md"
+        "ARCHITECTURE.md",
+        "docs/DECISIONS/0008-live-spaceweather-frame.md",
+        "src/propagation/data/spaceweather.py"
       ],
       "status": "current",
       "title": "How does the data pipeline work and why is it pluggable?",
-      "verified_commit": "5c2dac7",
-      "verified_date": "2026-07-07",
+      "verified_commit": "ee826c7",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     }
   ],
