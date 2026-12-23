@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-23T09:22:57Z",
-  "head_commit": "f5521c6",
+  "generated_at": "2026-12-23T14:59:49Z",
+  "head_commit": "889762f",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -152,6 +152,29 @@
       "title": "What will bite you about evaluation (blocked CV, full label set)?",
       "verified_commit": "5431900",
       "verified_date": "2026-07-19",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:0388616813b55a1e868b20a28b7d844017875700243112aac97257893f9b59ea",
+      "id": "gotcha-gbt-batch-loading",
+      "kind": "gotcha",
+      "links": [
+        "gotcha-model-bundles",
+        "gotcha-eval-rules"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-gbt-batch-loading.md",
+      "sources": [
+        "src/propagation/models/gbt.py",
+        "src/propagation/memory.py",
+        "scripts/measure_step_memory.py",
+        "docs/DECISIONS/0009-gbt-training-within-a-memory-budget.md"
+      ],
+      "status": "current",
+      "title": "What will bite you about training LightGBM from Parquet batches within a memory limit?",
+      "verified_commit": "889762f",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     },
     {
