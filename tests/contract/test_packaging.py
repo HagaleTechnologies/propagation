@@ -9,8 +9,6 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = REPO / "contracts" / "prediction-surface.v1.schema.json"
 VALID = REPO / "contracts" / "examples" / "valid.json"
@@ -23,10 +21,13 @@ def test_validator_dependencies_are_base_dependencies():
     assert any(d.startswith("rfc3339-validator>=") for d in deps)
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not on PATH")
 def test_wheel_ships_schema_and_validates_outside_checkout(tmp_path):
+    # uv is a declared toolchain (CI and .catalyst/catalyst.toml), so its absence fails here
+    # instead of silently dropping the wheel-packaging proof.
+    uv = shutil.which("uv")
+    assert uv is not None, "uv must be on PATH to build the wheel this test inspects"
     dist = tmp_path / "dist"
-    subprocess.run(["uv", "build", "--wheel", "--out-dir", str(dist)], cwd=REPO, check=True,
+    subprocess.run([uv, "build", "--wheel", "--out-dir", str(dist)], cwd=REPO, check=True,
                    capture_output=True)
     (wheel,) = dist.glob("propagation-*.whl")
     unpacked = tmp_path / "unpacked"
