@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-23T11:23:31Z",
-  "head_commit": "990bd99",
+  "generated_at": "2026-12-21T11:27:16Z",
+  "head_commit": "721de23",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -195,6 +195,28 @@
       "title": "What will bite you if you only test against mocked externals/binaries?",
       "verified_commit": "5431900",
       "verified_date": "2026-07-19",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:b342463888e1851a9569957cd36a7ec3f476acd25f977d073220a41e4942a5e2",
+      "id": "gotcha-model-bundles",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface",
+        "gotcha-eval-rules"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-model-bundles.md",
+      "sources": [
+        "src/propagation/models/bundle.py",
+        "scripts/train_bundle.py",
+        "src/propagation/features/uptime.py"
+      ],
+      "status": "current",
+      "title": "What will bite you about saving a model and cutting training data at an end date?",
+      "verified_commit": "721de23",
+      "verified_date": "2026-12-23",
       "visibility": "private"
     },
     {

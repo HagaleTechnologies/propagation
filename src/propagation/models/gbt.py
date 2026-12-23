@@ -4,18 +4,21 @@ features) -> self, .predict(features) -> features + p_open. No shared base
 class. Isotonic calibration is fit on a held-out time-tail slice of the
 training data (never the eval set), per docs/SPEC-labeling.md sec 4.5's
 requirement that sample_weight feed both the booster and the calibrator.
+
+Persistence lives in `propagation.models.bundle` (PRO-27): a pickle-free,
+SHA-256-verified model bundle holding one booster and one JSON isotonic
+calibrator per horizon. The early-stopping round is stored on the model and
+passed to every predict, so a loaded booster uses the same tree count as the
+fitted one.
 """
 from __future__ import annotations
-
-import json
-import pickle
-from pathlib import Path
 
 import lightgbm as lgb
 import polars as pl
 from sklearn.isotonic import IsotonicRegression
 
 from propagation.features.matrix import FEATURE_COLUMNS
+from propagation.models.calibration import IsotonicCalibrator
 
 _LGB_PARAMS = {
     "objective": "binary",
@@ -37,7 +40,53 @@ class GBTModel:
 
     def __init__(self) -> None:
         self._booster: lgb.Booster | None = None
-        self._calibrator: IsotonicRegression | None = None
+        self._calibrator: IsotonicCalibrator | None = None
+        self._best_iteration: int | None = None
+
+    @classmethod
+    def from_parts(
+        cls, booster: lgb.Booster, calibrator: IsotonicCalibrator, best_iteration: int
+    ) -> "GBTModel":
+        """Rebuild a fitted model from its parts (used by ModelBundle.load)."""
+        n_iter = booster.current_iteration()
+        if isinstance(best_iteration, bool) or not isinstance(best_iteration, int) or not (
+            1 <= best_iteration <= n_iter
+        ):
+            raise ValueError(
+                f"best_iteration must be an integer from 1 to {n_iter} (the booster's "
+                f"iteration count), got {best_iteration!r}"
+            )
+        model = cls()
+        model._booster = booster
+        model._calibrator = calibrator
+        model._best_iteration = best_iteration
+        return model
+
+    @property
+    def booster(self) -> lgb.Booster:
+        if self._booster is None:
+            raise RuntimeError("model is not fitted")
+        return self._booster
+
+    @property
+    def calibrator(self) -> IsotonicCalibrator:
+        if self._calibrator is None:
+            raise RuntimeError("model is not fitted")
+        return self._calibrator
+
+    @property
+    def best_iteration(self) -> int:
+        if self._best_iteration is None:
+            raise RuntimeError("model is not fitted")
+        return self._best_iteration
+
+    @property
+    def num_trees(self) -> int:
+        return self.booster.num_trees()
+
+    @property
+    def is_fitted(self) -> bool:
+        return self._booster is not None and self._calibrator is not None and self._best_iteration is not None
 
     def fit(self, train_features: pl.DataFrame) -> "GBTModel":
         """`train_features` must carry FEATURE_COLUMNS, `open`, and
@@ -60,44 +109,24 @@ class GBTModel:
 
         train_set = lgb.Dataset(X_fit, label=y_fit, weight=w_fit, feature_name=FEATURE_COLUMNS)
         valid_set = lgb.Dataset(X_tail, label=y_tail, weight=w_tail, reference=train_set)
-        self._booster = lgb.train(
+        booster = lgb.train(
             _LGB_PARAMS, train_set, num_boost_round=2000, valid_sets=[valid_set],
             callbacks=[lgb.early_stopping(stopping_rounds=50, verbose=False)],
         )
+        best_iteration = booster.best_iteration if booster.best_iteration > 0 else booster.current_iteration()
 
-        raw_tail_pred = self._booster.predict(X_tail, num_iteration=self._booster.best_iteration)
-        self._calibrator = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
-        self._calibrator.fit(raw_tail_pred, y_tail, sample_weight=w_tail)
+        raw_tail_pred = booster.predict(X_tail, num_iteration=best_iteration)
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
+        iso.fit(raw_tail_pred, y_tail, sample_weight=w_tail)
+        self._booster = booster
+        self._calibrator = IsotonicCalibrator.from_sklearn(iso)
+        self._best_iteration = best_iteration
         return self
 
     def predict(self, features: pl.DataFrame) -> pl.DataFrame:
-        if self._booster is None or self._calibrator is None:
-            raise RuntimeError("call fit() (or load()) before predict()")
+        if not self.is_fitted:
+            raise RuntimeError("call fit() (or ModelBundle.load()) before predict()")
         X = features.select(FEATURE_COLUMNS).to_numpy()
-        raw = self._booster.predict(X, num_iteration=self._booster.best_iteration)
+        raw = self._booster.predict(X, num_iteration=self._best_iteration)
         calibrated = self._calibrator.predict(raw)
         return features.with_columns(pl.Series("p_open", calibrated, dtype=pl.Float64))
-
-    def save(self, path: Path) -> None:
-        if self._booster is None or self._calibrator is None:
-            raise RuntimeError("call fit() before save()")
-        path = Path(path)
-        path.mkdir(parents=True, exist_ok=True)
-        self._booster.save_model(str(path / "booster.txt"))
-        (path / "calibrator.pkl").write_bytes(pickle.dumps(self._calibrator))
-        (path / "meta.json").write_text(json.dumps({"feature_columns": FEATURE_COLUMNS}))
-
-    @classmethod
-    def load(cls, path: Path) -> "GBTModel":
-        path = Path(path)
-        meta = json.loads((path / "meta.json").read_text())
-        if meta["feature_columns"] != FEATURE_COLUMNS:
-            raise ValueError(
-                "feature column drift: saved model was trained on a different "
-                "FEATURE_COLUMNS than the current code defines -- retrain, "
-                "don't load a stale artifact against changed features."
-            )
-        model = cls()
-        model._booster = lgb.Booster(model_file=str(path / "booster.txt"))
-        model._calibrator = pickle.loads((path / "calibrator.pkl").read_bytes())
-        return model
