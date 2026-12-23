@@ -174,3 +174,21 @@ def test_parquet_sequence_reads_across_file_boundaries(synthetic_features, tmp_p
     assert np.array_equal(seq[-1], X[899])
     with pytest.raises(IndexError):
         seq[650]
+
+
+def test_sequence_fit_accepts_files_with_mixed_column_types(synthetic_features, tmp_path):
+    """Per-file differences in time unit or label dtype do not break the concat."""
+    frame = _with_time(synthetic_features(n=2_000, seed=51))
+    first = frame.slice(0, 1_000).with_columns(pl.col("open").cast(pl.Int8))
+    second = frame.slice(1_000, 1_000).with_columns(
+        pl.col("window_start").dt.cast_time_unit("ns"), pl.col("open").cast(pl.Int64)
+    )
+    paths = [tmp_path / "a.parquet", tmp_path / "b.parquet"]
+    first.write_parquet(paths[0])
+    second.write_parquet(paths[1])
+    expected = GBTModel().fit(frame)
+    got = GBTModel().fit(parquet_paths=paths)
+    probes = _probes()
+    assert np.array_equal(
+        got.predict(probes)["p_open"].to_numpy(), expected.predict(probes)["p_open"].to_numpy()
+    )

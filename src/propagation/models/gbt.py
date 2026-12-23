@@ -246,9 +246,15 @@ class GBTModel:
             if missing:
                 raise ValueError(f"{path} is missing required columns: {missing}")
 
-        # Only window_start (8 B per row) is scanned for the order check.
+        # Only window_start (8 B per row) is scanned for the order check. Files
+        # may differ in time unit or in the numeric type of `open`/`sample_weight`,
+        # so each file is normalised before the concat.
         window_start = pl.concat(
-            [pl.scan_parquet(p).select("window_start") for p in paths]
+            [
+                pl.scan_parquet(p).select(pl.col("window_start").dt.cast_time_unit("us"))
+                for p in paths
+            ],
+            how="vertical_relaxed",
         ).collect()["window_start"]
         if window_start.null_count() > 0 or not window_start.is_sorted():
             raise ValueError(
@@ -265,10 +271,16 @@ class GBTModel:
             raise ValueError(f"parquet_paths hold {n} rows; need at least 2 to fit")
 
         targets = pl.concat(
-            [pl.scan_parquet(p).select("open", "sample_weight") for p in paths]
+            [
+                pl.scan_parquet(p).select(
+                    pl.col("open").cast(pl.Float64), pl.col("sample_weight").cast(pl.Float64)
+                )
+                for p in paths
+            ],
+            how="vertical_relaxed",
         ).collect()
-        y = targets["open"].cast(pl.Float64).to_numpy()
-        w = targets["sample_weight"].cast(pl.Float64).to_numpy()
+        y = targets["open"].to_numpy()
+        w = targets["sample_weight"].to_numpy()
         del targets
         y_fit, y_tail = y[:n_fit], y[n_fit:]
         w_fit, w_tail = w[:n_fit], w[n_fit:]
