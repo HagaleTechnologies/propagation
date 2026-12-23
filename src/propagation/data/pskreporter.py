@@ -115,6 +115,23 @@ def spot_time(payload: object) -> dt.datetime | None:
         return None
 
 
+# SPOT_SCHEMA stores freq_hz as Int64 and snr_db as Int16; a value outside
+# those ranges would fail (or silently retype) the whole hour's write.
+_INT64_RANGE = (-(2**63), 2**63 - 1)
+_INT16_RANGE = (-(2**15), 2**15 - 1)
+
+
+def _bounded_int(value: object, bounds: tuple[int, int]) -> int:
+    """`int(value)` within `bounds`; anything else is a ValueError the caller
+    turns into a rejected payload. Bools are not numbers here."""
+    if isinstance(value, bool):
+        raise ValueError("bool is not a number")
+    n = int(value)
+    if not bounds[0] <= n <= bounds[1]:
+        raise ValueError(f"{n} outside {bounds}")
+    return n
+
+
 def _optional_str(value: object) -> str | None:
     """A grid field: missing or empty is None; anything but a string is a
     type error the caller turns into a rejected payload."""
@@ -134,8 +151,8 @@ def parse_pskreporter_payload(payload: dict) -> dict | None:
     if ts is None:
         return None
     try:
-        freq_hz = int(payload["f"])
-        snr = int(payload["rp"])
+        freq_hz = _bounded_int(payload["f"], _INT64_RANGE)
+        snr = _bounded_int(payload["rp"], _INT16_RANGE)
         band = payload.get("b")
         mode = payload.get("md")
         dx_call = (payload.get("sc") or "").strip().upper()

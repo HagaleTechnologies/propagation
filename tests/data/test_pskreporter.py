@@ -467,8 +467,11 @@ def test_on_message_never_raises(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "poison",
-    [{"sc": 123}, {"md": 7}, {"f": float("inf")}, {"rc": ["K1ABC"]}, {"sl": 123}, {"b": ["15m"]}],
-    ids=["sc-int", "md-int", "f-inf", "rc-list", "sl-int", "b-list"],
+    [
+        {"sc": 123}, {"md": 7}, {"f": float("inf")}, {"rc": ["K1ABC"]}, {"sl": 123}, {"b": ["15m"]},
+        {"f": 10**40}, {"f": 10**30}, {"f": True}, {"rp": 10**6},
+    ],
+    ids=["sc-int", "md-int", "f-inf", "rc-list", "sl-int", "b-list", "f-1e40", "f-1e30", "f-bool", "rp-1e6"],
 )
 def test_poison_payload_cannot_block_an_hour(tmp_path, poison):
     """AC11: one payload with the wrong types is skipped, not raised."""
