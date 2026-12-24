@@ -49,3 +49,33 @@ def test_pr_auc_random_classifier_scores_near_base_rate():
     y_true = (rng.uniform(size=5000) < 0.3).astype(float)
     y_prob = rng.uniform(size=5000)  # uninformative
     assert pr_auc_score(y_true, y_prob) == pytest.approx(0.3, abs=0.05)
+
+
+def _pr_auc_fixture(n=400, seed=3):
+    rng = np.random.default_rng(seed)
+    y_true = (rng.uniform(size=n) < 0.35).astype(float)
+    y_prob = np.clip(0.5 * y_true + rng.uniform(size=n) * 0.7, 0.0, 1.0)
+    return y_true, y_prob
+
+
+def test_pr_auc_unit_weights_equal_unweighted():
+    y_true, y_prob = _pr_auc_fixture()
+    assert pr_auc_score(y_true, y_prob, sample_weight=np.ones(len(y_true))) == pytest.approx(
+        pr_auc_score(y_true, y_prob), rel=1e-12
+    )
+
+
+def test_pr_auc_integer_weights_equal_row_replication():
+    y_true, y_prob = _pr_auc_fixture()
+    weights = np.resize(np.array([1, 3, 2, 1]), len(y_true))
+    weighted = pr_auc_score(y_true, y_prob, sample_weight=weights.astype(float))
+    replicated = pr_auc_score(np.repeat(y_true, weights), np.repeat(y_prob, weights))
+    assert weighted == pytest.approx(replicated, rel=1e-12)
+
+
+def test_pr_auc_zero_weight_equals_dropping_the_row():
+    y_true, y_prob = _pr_auc_fixture()
+    weights = np.ones(len(y_true))
+    weights[7] = 0.0
+    dropped = pr_auc_score(np.delete(y_true, 7), np.delete(y_prob, 7))
+    assert pr_auc_score(y_true, y_prob, sample_weight=weights) == pytest.approx(dropped, rel=1e-12)
