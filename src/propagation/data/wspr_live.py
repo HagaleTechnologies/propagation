@@ -82,6 +82,9 @@ PROG = "python -m propagation.data.wspr_live"
 
 _UTC = timezone.utc
 _MIN_SLEEP_S = 0.01
+_MAX_TS = 2**32 - 1  # wspr.live serves ts as UInt32
+_INT16_MIN, _INT16_MAX = -(2**15), 2**15 - 1
+_INT64_MAX = 2**63 - 1
 
 
 class WsprLiveError(Exception):
@@ -156,9 +159,17 @@ def _fields(row: Any) -> tuple[int, int, str, str, str, str, int | None, int, in
     ts_i, band_i, power_i, snr_i = _as_int(ts), _as_int(band), _as_int(power), _as_int(snr)
     if ts_i is None or band_i is None or power_i is None or snr_i is None:
         return None
+    # Out-of-range values would crash the datetime conversion or the cast to
+    # SPOT_SCHEMA (Int16 S/N and power, Int64 frequency) for the whole page.
+    if not 0 <= ts_i <= _MAX_TS or not (_INT16_MIN <= power_i <= _INT16_MAX
+                                        and _INT16_MIN <= snr_i <= _INT16_MAX):
+        return None
     if not all(isinstance(s, str) for s in (rx_sign, rx_loc, tx_sign, tx_loc)):
         return None
-    return ts_i, band_i, rx_sign, rx_loc, tx_sign, tx_loc, _as_int(frequency), power_i, snr_i
+    freq_hz = _as_int(frequency)
+    if freq_hz is not None and not 0 <= freq_hz <= _INT64_MAX:
+        freq_hz = None
+    return ts_i, band_i, rx_sign, rx_loc, tx_sign, tx_loc, freq_hz, power_i, snr_i
 
 
 def _row_dict(fields: tuple[int, int, str, str, str, str, int | None, int, int], band: str) -> dict:
@@ -289,7 +300,11 @@ class RequestBudget:
         self.window_s = window_s
         self._clock = clock
         self._sleep = sleep
-        self._starts: deque[float] = deque(sorted(float(t) for t in recent)[-max_requests:])
+        # A start later than now (a clock stepped back since the last run, or
+        # a hand-edited state file) would block every request until it passes.
+        now = clock()
+        past = sorted(float(t) for t in recent if float(t) <= now)
+        self._starts: deque[float] = deque(past[-max_requests:])
 
     def acquire(self) -> float:
         """Wait until one more request may start, record it, return its start time."""
@@ -322,7 +337,7 @@ def _retry_after_s(value: str | None) -> int | None:
     if value is None:
         return None
     text = value.strip()
-    return int(text) if text.isdigit() else None
+    return int(text) if text.isascii() and text.isdigit() else None
 
 
 def backoff_s(attempt: int, retry_after: int | None = None) -> float:
@@ -649,10 +664,10 @@ def fetch_wspr_live(
                     f"the {_fmt_time(page_since)} slot alone holds at least {limit} rows"))
                 break
             page_end = until if cut is None else datetime.fromtimestamp(cut, tz=_UTC)
-            result, passed = _extract_rows(data[:keep])
             try:
+                result, passed = _extract_rows(data[:keep])
                 writes = merge_into_hour_files(result.spots, out_dir)
-            except (OSError, pl.exceptions.PolarsError) as exc:
+            except (OSError, ValueError, OverflowError, pl.exceptions.PolarsError) as exc:
                 summary.error = _one_line(exc)
                 break
             summary.rows_read += result.n_lines_read
@@ -682,8 +697,8 @@ def fetch_wspr_live(
         state["requests"] = budget.recent
         try:
             write_state(out_dir, state)
-        except OSError:
-            pass
+        except OSError as exc:
+            summary.error = f"{summary.error}; state not saved: {_one_line(exc)}"
     return summary
 
 
@@ -753,7 +768,7 @@ def main(
     lock_path = out_dir / LOCK_NAME
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
-        lock = open(lock_path, "ab")  # noqa: SIM115 -- held for the whole run below
+        lock = open(lock_path, "ab")  # held for the whole run below
     except OSError as exc:
         print(f"failed: {_one_line(exc)}", file=sys.stderr)
         return 1

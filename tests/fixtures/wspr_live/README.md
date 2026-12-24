@@ -37,7 +37,9 @@ hold duplicates and false spots; these files keep them as served.
 | `agree-archive.csv.gz` | 1,000 archive lines from C: the first 90 in file order per supported band code (6m has 65), then the next 20m lines in file order. Column 0 renumbered 1 to 1,000; columns 2 and 6 scrubbed; every other byte kept |
 | `agree-response.json.gz` | D's rows for the same 1,000 spots, sorted by `(ts, id)`, without `id`; `meta` is `COLUMNS` with D's types; `rows` 1,000 |
 
-All three are compact JSON or CSV, gzipped with `mtime=0`.
+All three are compact JSON or CSV, gzipped with `mtime=0`. A second run of the
+builder at 2026-12-24T12:23Z gave identical rows in all three files; only the
+server's `statistics` block (query timing) in the hour file differed.
 
 ## Scrub rule
 

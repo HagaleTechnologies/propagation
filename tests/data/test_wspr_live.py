@@ -289,9 +289,13 @@ def test_malformed_rows_are_counted_and_skipped():
         good[:7] + [True, -10],                      # boolean power
         [1797948000.0] + good[1:],                   # float ts
         "not a row",
+        ["99999999999999999"] + good[1:],            # ts out of range
+        [-1] + good[1:],                             # negative ts
+        good[:8] + [40000],                          # snr out of Int16 range
+        good[:7] + [-40000, -10],                    # power out of Int16 range
     ]
     result = extract_wspr_live_response(json.dumps(_envelope(rows)).encode())
-    assert result.n_lines_read == 6
+    assert result.n_lines_read == 10
     assert result.n_parsed == 1
     assert result.n_qualifying == 1
     assert result.rejection_counts == {}
@@ -311,6 +315,7 @@ def test_frequency_as_numeric_string_parses():
     as_string = row[:6] + ["14097100"] + row[7:]
     assert parse_wspr_live_row(as_string)["freq_hz"] == parse_wspr_live_row(row)["freq_hz"] == 14_097_100
     assert parse_wspr_live_row(row[:6] + ["14.0971"] + row[7:])["freq_hz"] is None
+    assert parse_wspr_live_row(row[:6] + ["99999999999999999999"] + row[7:])["freq_hz"] is None
 
 
 # --- band codes --------------------------------------------------------------
@@ -553,6 +558,27 @@ def test_budget_is_seeded_from_the_previous_run(tmp_path):
     assert summary.ok
     assert server.log[0].t >= min(recent) + 60
     assert len(_state(tmp_path)["requests"]) <= 10
+
+
+def test_future_request_times_in_the_state_do_not_block(tmp_path):
+    clock = FakeClock(_epoch(NOW4))
+    future = [clock.t + 3600 + i for i in range(10)]
+    (tmp_path / STATE_NAME).write_text(json.dumps({"version": 1, "until": {}, "requests": future}))
+    server = FakeServer([], clock)
+    summary = fetch_wspr_live(tmp_path, ["20m"], NOW4, client=server.client(), clock=clock,
+                              sleep=clock.sleep, max_lookback=timedelta(hours=1))
+    assert summary.ok
+    assert server.log[0].t == _epoch(NOW4)
+
+
+def test_non_ascii_retry_after_is_ignored(tmp_path):
+    clock = FakeClock(_epoch(NOW4))
+    server = FakeServer([], clock, replies={1: (429, {"Retry-After": "\u00b2".encode("latin-1")}, b"")})
+    summary = fetch_wspr_live(tmp_path, ["20m"], NOW4, client=server.client(), clock=clock,
+                              sleep=clock.sleep, max_lookback=timedelta(hours=1))
+    assert summary.ok
+    assert len(server.log) == 2
+    assert server.log[1].t - server.log[0].t == 30.0
 
 
 def test_user_agent_is_generic_and_sent_on_every_request(tmp_path):

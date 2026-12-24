@@ -48,6 +48,7 @@ from propagation.data.wspr_live import (
     _decode,
     _get,
     build_query,
+    extract_wspr_live_response,
     parse_wspr_live_row,
 )
 from propagation.data.wsprnet import WSPR_BAND_CODE_TO_BAND, parse_wsprnet_row
@@ -275,6 +276,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"C: {len(archive_lines)} complete archive lines, picked {len(picks)}; code mix {codes}")
     print(f"D: {len(d['data'])} rows, matched {len(matched)}")
     print(f"hour fixture: {len(trimmed_s)} rows; runs mapped {len(scrub.mapping)}")
+    for name in ("20m-2026-12-22T14.json.gz", "agree-response.json.gz"):
+        result = extract_wspr_live_response(gzip.decompress((out_dir / name).read_bytes()))
+        print(f"{name}: n_lines_read {result.n_lines_read}, n_parsed {result.n_parsed}, "
+              f"n_qualifying {result.n_qualifying}, rejections {result.rejection_counts}")
     return 0
 
 
