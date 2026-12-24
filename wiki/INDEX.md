@@ -9,6 +9,7 @@
 - [Why is the prediction surface columnar and integer-quantized?](pages/decision-prediction-contract.md) — The prediction surface contract (v1) uses columnar parallel arrays (not
 - [What will bite you about the Codex gate and Dependabot PRs?](pages/gotcha-codex-gate-and-dependabot.md) — The required check `Codex review clean (gate before expensive downstream
 - [What will bite you about evaluation (blocked CV, full label set)?](pages/gotcha-eval-rules.md) — Three eval rules will produce silently invalid results if violated: (1) random
+- [What will bite you about training LightGBM from Parquet batches within a memory limit?](pages/gotcha-gbt-batch-loading.md) — Traps found while adding `GBTModel.fit(parquet_paths=[...])` (PRO-32). The
 - [What will bite you about a leakage audit that only blocklists columns by name?](pages/gotcha-label-leakage-via-nulls.md) — M2's leakage audit (`tests/test_leakage.py`) blocklisted label columns by
 - [What will bite you when scoring a live prediction surface from recent spots?](pages/gotcha-live-scoring.md) — Traps behind the live scorer `python -m propagation.serving.score` (PRO-29).
 - [What will bite you if you only test against mocked externals/binaries?](pages/gotcha-live-system-bugs.md) — M1 shipped through nine task-level reviews and a whole-branch review with a

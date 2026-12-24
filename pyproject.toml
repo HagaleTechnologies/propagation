@@ -50,6 +50,10 @@ select = ["E4", "E7", "E9", "F"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# PRO-32: multi-million-row peak-memory tests are opt-in (`uv run pytest -m slow`); a later
+# `-m` on the command line replaces this default.
+markers = ["slow: peak-memory runs of millions of rows; selected with -m slow, deselected by default"]
+addopts = ["-m", "not slow"]
 
 [build-system]
 requires = ["hatchling"]

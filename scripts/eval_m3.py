@@ -52,6 +52,7 @@ from propagation.features.labels import build_labels
 from propagation.features.matrix import build_feature_matrix
 from propagation.features.universe import build_universe
 from propagation.features.uptime import build_receiver_uptime
+from propagation.memory import peak_rss_mib
 from propagation.models.climatology import ClimatologyModel
 from propagation.models.gbt import GBTModel
 from propagation.models.p533 import P533Model, ssn_by_month
@@ -614,6 +615,7 @@ def run_acceptance(
     print("fitting public models...", file=stderr)
     climatology = (climatology_factory or ClimatologyModel)().fit(train_labels)
     gbt_public = (gbt_factory or GBTModel)().fit(train_matrix)
+    print(f"peak_rss_mib={peak_rss_mib():.0f} after the public GBT fit", file=stderr)
     p533 = (p533_factory or (lambda: P533Model(
         ssn_by_month=ssn_by_month(list(eval_months), Path(args.data_dir) / "cache"),
         cache_path=Path(args.data_dir) / "cache" / "p533_scores.parquet",
@@ -693,6 +695,7 @@ def run_acceptance(
 
     print("fitting cqdx-augmented GBT...", file=stderr)
     gbt_aug = (gbt_factory or GBTModel)().fit(train_matrix_aug)
+    print(f"peak_rss_mib={peak_rss_mib():.0f} after the cqdx-augmented GBT fit", file=stderr)
     print("scoring cqdx-augmented arm on the same public holdout...", file=stderr)
     try:
         report["scores"]["gbt_augmented"] = _score_arm("gbt_augmented", gbt_aug, eval_matrix)
@@ -861,10 +864,15 @@ def main() -> None:
             "p533": p533_model,
             "gbt": GBTModel().fit(train_matrix),
         }
+        print(
+            f"peak_rss_mib={peak_rss_mib():.0f} after the h={horizon_hours}h GBT fit",
+            file=sys.stderr,
+        )
         results = write_band_group_reports(models, eval_matrix, horizon_hours, out_dir)
         print(f"h={horizon_hours}h: {results}")
 
     print(f"wrote {out_dir}/{{low,mid,high}}/h<N>/headline_table.csv")
+    print(f"peak_rss_mib={peak_rss_mib():.0f} at the end of the run", file=sys.stderr)
 
 
 if __name__ == "__main__":
