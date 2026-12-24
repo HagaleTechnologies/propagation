@@ -527,16 +527,24 @@ def _floor_even_minute(t: datetime) -> datetime:
     return t - timedelta(minutes=t.minute % 2)
 
 
+def _floor_quarter_hour(t: datetime) -> datetime:
+    t = t.astimezone(_UTC).replace(second=0, microsecond=0)
+    return t - timedelta(minutes=t.minute % 15)
+
+
 def plan_window(
     state: dict[str, Any], bands: Sequence[str], now: datetime, max_lookback: timedelta = MAX_LOOKBACK
 ) -> tuple[datetime, datetime]:
-    """(since, until) for one run. `until` is `now` floored to the even minute;
-    `since` is the earliest per-band start (stored end - OVERLAP, or
-    until - max_lookback without a stored end), never earlier than
-    until - max_lookback. since >= until means there is nothing to fetch."""
+    """(since, until) for one run. `until` is `now` floored to the even minute.
+    The lookback floor is max_lookback before the earlier of `until` and `now`
+    floored to the quarter hour: the scorer's history starts HISTORY_LOOKBACK
+    before its issue time, which is `now` floored to the quarter hour
+    (serving.score.issue_times). `since` is the earliest per-band start
+    (stored end - OVERLAP, or the floor without a stored end), never earlier
+    than the floor. since >= until means there is nothing to fetch."""
     _epoch("now", now)
     until = _floor_even_minute(now)
-    floor = until - max_lookback
+    floor = min(until, _floor_quarter_hour(now)) - max_lookback
     stored: dict[str, datetime] = state.get("until", {})
     starts = []
     for band in bands:
@@ -620,9 +628,10 @@ def fetch_wspr_live(
     deadline_s: float = DEADLINE_S,
 ) -> FetchSummary:
     """Fetch and store every requested band's spots from 10 minutes before
-    its stored end (or `max_lookback` back) up to `now` floored to the even
-    minute. Stops at the first error and reports it in `FetchSummary.error`;
-    pages stored before it stay stored and the stored end moves to them.
+    its stored end (or `max_lookback` back from the quarter hour, see
+    plan_window) up to `now` floored to the even minute. Stops at the first
+    error and reports it in `FetchSummary.error`; pages stored before it stay
+    stored and the stored end moves to them.
     Raises WsprLiveError, before any request, for a bad state file."""
     out_dir = Path(out_dir)
     bands = _validated_bands(bands)
@@ -738,7 +747,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bands", default=",".join(ALL_BANDS),
                         help=f"comma-separated band names (default: {','.join(ALL_BANDS)})")
     parser.add_argument("--max-lookback-hours", type=float, default=MAX_LOOKBACK / timedelta(hours=1),
-                        help="how far back a band with no recent stored end starts, in hours, "
+                        help="how far back a band with no recent stored end starts, in hours "
+                        "before now floored to the quarter hour (the scorer's issue time), "
                         f"above 0 up to {MAX_LOOKBACK_HOURS_LIMIT:g} (default: 24.5)")
     parser.add_argument("--now", type=_now_arg, default=None,
                         help="RFC 3339 time with a UTC offset, or 'now' (default: the system clock)")

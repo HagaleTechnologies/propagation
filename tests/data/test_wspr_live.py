@@ -41,7 +41,7 @@ from propagation.data.wspr_live import (
     read_state,
 )
 from propagation.data.wsprnet import WSPR_BAND_CODE_TO_BAND, extract_wsprnet_bands, parse_wsprnet_row
-from propagation.serving.score import HISTORY_LOOKBACK, SPOT_FILE_RE, read_spot_files
+from propagation.serving.score import HISTORY_LOOKBACK, SPOT_FILE_RE, issue_times, read_spot_files
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "wspr_live"
 HOUR_FIXTURE = FIXTURES / "20m-2026-12-22T14.json.gz"
@@ -448,7 +448,8 @@ def _scenario3(tmp_path: Path):
 def test_next_fetch_starts_ten_minutes_before_previous_end(tmp_path):
     server, _spots_, out, first, second, n_first = _scenario3(tmp_path)
     assert first.ok and second.ok
-    assert (first.since, first.until) == (_utc(2026, 12, 22, 13, 20), _utc(2026, 12, 22, 14, 20))
+    # 1 h back from the 14:15 issue time (the scorer's quarter hour), to 14:20
+    assert (first.since, first.until) == (_utc(2026, 12, 22, 13, 15), _utc(2026, 12, 22, 14, 20))
     later = server.bounds()[n_first:]
     assert later
     assert {b[0] for b in later} == {_epoch(_utc(2026, 12, 22, 14, 10))}
@@ -461,7 +462,7 @@ def test_overlap_spots_are_stored_once(tmp_path):
     _server, spots, out, _first, _second, _n = _scenario3(tmp_path)
     stored = _stored(out)
     assert _max_rows_per_key(stored) == 1
-    lo, hi = _epoch(_utc(2026, 12, 22, 13, 20)), _epoch(_utc(2026, 12, 22, 14, 34))
+    lo, hi = _epoch(_utc(2026, 12, 22, 13, 15)), _epoch(_utc(2026, 12, 22, 14, 34))
     visible_at_1435 = [s for s in spots if lo <= s.ts < hi and s.visible_at <= _epoch(_utc(2026, 12, 22, 14, 35))]
     expected = extract_wspr_live_response(_body(visible_at_1435)).spots
     assert _rows(stored) == _rows(expected)
@@ -506,7 +507,8 @@ def test_24_hours_on_11_bands_sends_at_most_10_requests_per_minute(tmp_path):
         assert r.method == "GET"
         assert r.url == WSPR_LIVE_URL
         assert r.params == ("query",)
-    assert len(window) == 24 * 30 * 11 * 2
+    # 24 h back from the 14:30 issue time, to 14:34: 24 h plus 2 slots
+    assert len(window) == (24 * 30 + 2) * 11 * 2
     assert _rows(_stored(out)) == _rows(extract_wspr_live_response(_body(window)).spots)
 
 
@@ -593,7 +595,7 @@ def test_user_agent_is_generic_and_sent_on_every_request(tmp_path):
 
 
 def test_full_page_rereads_its_last_slot(tmp_path):
-    start = _utc(2026, 12, 22, 14, 0)
+    start = _utc(2026, 12, 22, 14, 20)
     clock = FakeClock(_epoch(start + timedelta(minutes=10)))
     spots = _spots(start, start + timedelta(minutes=6), 4, ["20m"])  # 3 slots of 4
     server = FakeServer(spots, clock)
@@ -608,7 +610,7 @@ def test_full_page_rereads_its_last_slot(tmp_path):
 
 
 def test_slot_larger_than_limit_is_an_error(tmp_path):
-    start = _utc(2026, 12, 22, 14, 0)
+    start = _utc(2026, 12, 22, 14, 20)
     clock = FakeClock(_epoch(start + timedelta(minutes=10)))
     spots = _spots(start, start + timedelta(minutes=2), 5, ["20m"])
     server = FakeServer(spots, clock)
@@ -732,7 +734,8 @@ def test_command_prints_summary_and_exits_0(tmp_path, capsys):
     assert [ln[:12] for ln in lines] == ["fetched: " + str(out)[:3], "  window    ", "  requests  ",
                                          "  rows      ", "  rejected  ", "  stored    "]
     assert lines[0] == f"fetched: {out}"
-    assert lines[1] == "  window    2026-12-22T14:00:00Z to 2026-12-22T14:20:00Z, complete to 2026-12-22T14:20:00Z"
+    # 20 minutes back from the 14:15 issue time, to 14:20
+    assert lines[1] == "  window    2026-12-22T13:55:00Z to 2026-12-22T14:20:00Z, complete to 2026-12-22T14:20:00Z"
     assert lines[2] == "  requests  1 (0 retried, 0 s backoff; at most 10 in any 60 s)"
     n = len(spots)
     assert lines[3] == f"  rows      {n + 1:,} read, 0 malformed, {n:,} passed hygiene"
@@ -749,8 +752,8 @@ def test_command_exits_1_and_says_where_it_stopped(tmp_path, capsys):
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
     assert lines[0].startswith("stopped: ")
-    assert lines[1] == ("  window    2026-12-21T14:04:00Z to 2026-12-22T14:34:00Z, "
-                        "complete to 2026-12-21T14:04:00Z")
+    assert lines[1] == ("  window    2026-12-21T14:00:00Z to 2026-12-22T14:34:00Z, "
+                        "complete to 2026-12-21T14:00:00Z")
     assert lines[2] == "  requests  4 (3 retried, 210 s backoff; at most 10 in any 60 s)"
     assert captured.err.startswith("failed: WsprLiveError: gave up after 4 attempts: HTTP 503")
 
@@ -789,7 +792,24 @@ def test_first_run_lookback_equals_scorer_history(tmp_path):
                 sleep=clock.sleep)
     assert code == 0
     until = _utc(2026, 12, 22, 14, 34)
-    assert server.bounds() == [(_epoch(until - HISTORY_LOOKBACK), _epoch(until))]
+    _generated, valid_from, _valid_until = issue_times(NOW4)
+    assert server.bounds() == [(_epoch(valid_from - HISTORY_LOOKBACK), _epoch(until))]
+
+
+def test_default_window_covers_the_scorer_history_at_every_minute():
+    # The scorer reads spots from issue_times(now) valid_from - HISTORY_LOOKBACK,
+    # with valid_from on the quarter hour, so a first run (or a run after an
+    # outage longer than the lookback) must reach that far back at any minute.
+    stale = {"version": 1, "until": {"20m": _utc(2026, 12, 20, 0)}, "requests": []}
+    for state in (wspr_live._new_state(), stale):
+        for minute in range(60):
+            now = _utc(2026, 12, 22, 14, minute, 30)
+            since, until = wspr_live.plan_window(state, ["20m"], now)
+            _generated, valid_from, _valid_until = issue_times(now)
+            assert since <= valid_from - HISTORY_LOOKBACK, (minute, since)
+            assert since <= until - MAX_LOOKBACK, (minute, since)
+    since, _until = wspr_live.plan_window(wspr_live._new_state(), ["20m"], _utc(2026, 12, 22, 14, 14))
+    assert since == _utc(2026, 12, 21, 13, 30)
 
 
 def test_module_help_runs_as_a_subprocess():

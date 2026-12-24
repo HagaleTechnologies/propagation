@@ -27,8 +27,8 @@ $ python -m propagation.data.wspr_live --out-dir DIR [--bands LIST] \
   (`160m,80m,60m,40m,30m,20m,17m,15m,12m,10m,6m`). These are the bands of
   the archive's band table. An unknown name is a usage error.
 - `--max-lookback-hours`: default `24.5`, above 0 and at most 168. A band
-  with no stored end starts this far back. A band whose stored end is older
-  also starts here.
+  with no stored end starts this far before the lookback anchor (see "The
+  window"). A band whose stored end is older also starts there.
 - `--now`: RFC 3339 with an offset, or `now`; the default is the system
   clock. Same parser as `python -m propagation.serving.score --now`.
 
@@ -38,13 +38,19 @@ Each run fetches one window, from `since` to `until`:
 
 - `until` is `now` floored to the even minute. WSPR slots are 2 minutes long
   and start on even minutes.
+- The lookback anchor is `now` floored to the quarter hour, or `until` when
+  that is earlier. The quarter hour is the scorer's issue time
+  (`valid_from`), and the scorer reads history from `HISTORY_LOOKBACK`
+  before it.
 - Each requested band starts at its stored end minus 10 minutes. A band with
-  no stored end starts at `until` minus the maximum lookback. No band starts
-  earlier than that.
+  no stored end starts at the anchor minus the maximum lookback. No band
+  starts earlier than that.
 - `since` is the earliest of these starts.
 
 So each run starts 10 minutes before the previous run's end. The default
 lookback, 24h30m, equals the history the scorer reads (`HISTORY_LOOKBACK`).
+A first run at 14:14 starts at 13:30 the day before, which is where a
+scorer run at 14:00 to 14:14 starts reading.
 
 One query covers all requested bands and asks for at most 100,000 rows. A
 page that comes back full (100,000 rows) is cut at its last slot, and the

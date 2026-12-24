@@ -74,14 +74,18 @@ docs/wspr-live.md.
    the run rather than one band. The next cron run retries.
 
 7. **Window and stored end.** `until` is `now` floored to the even minute.
-   Each band starts at its stored end minus 10 minutes, or at `until` minus
-   the maximum lookback when it has no stored end, and never earlier than
-   that. The run starts at the earliest band start. After each page is
-   merged, every requested band's stored end moves to the page's end if that
-   is later; it never moves back. A 24-hour backfill that fails at page 40
-   resumes there, not at page 1. The default lookback is 24h30m, equal to the
-   scorer's `HISTORY_LOOKBACK`, and a test pins the equality. An empty window
-   sends no request and exits 0. The stored end is the window end, not the
+   Each band starts at its stored end minus 10 minutes, or at the lookback
+   anchor minus the maximum lookback when it has no stored end, and never
+   earlier than that. The anchor is `now` floored to the quarter hour, or
+   `until` when that is earlier: the scorer's history starts
+   `HISTORY_LOOKBACK` before its quarter-hour `valid_from`, so a lookback
+   measured from `until` would miss up to 14 minutes of it. The run starts
+   at the earliest band start. After each page is merged, every requested
+   band's stored end moves to the page's end if that is later; it never
+   moves back. A 24-hour backfill that fails at page 40 resumes there, not
+   at page 1. The default lookback is 24h30m, equal to the scorer's
+   `HISTORY_LOOKBACK`, and a test pins the equality. An empty window sends
+   no request and exits 0. The stored end is the window end, not the
    newest spot time: slot stamps lag the clock, and a quiet band would fall
    behind.
 
