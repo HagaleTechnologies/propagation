@@ -114,15 +114,22 @@ def _null_features_at(frame: pl.DataFrame, valid_from: datetime) -> list[str]:
     return [c for c in _SW_FEATURES if out[c][0] is None]
 
 
-def test_bridge_fills_the_live_gap():
+def test_bridge_changes_no_feature_on_the_current_live_frame():
+    # Since ADR 0012 the features read the newest FINISHED period, so the
+    # current live frame already feeds every "now" feature; the rows the
+    # bridge appends belong to periods that have not ended by valid_from.
     as_of = _utc(2026, 12, 22, 14, 20)
     now, valid_from, _ = issue_times(as_of)
     assert valid_from == _utc(2026, 12, 22, 14, 15)
     frame = _replay_frame(as_of)
     statuses = check_inputs(_one_spot(now), frame, now)
-    assert len(_null_features_at(frame, valid_from)) == 6
+    assert _null_features_at(frame, valid_from) == []
     bridged, filled = bridge_space_weather(frame, _utc(2026, 12, 22, 14), now, statuses)
     assert _null_features_at(bridged, valid_from) == []
+    rows = pl.DataFrame({"window_start": [valid_from]}, schema={"window_start": pl.Datetime("us", "UTC")})
+    assert add_spaceweather_features(rows, bridged).select(_SW_FEATURES).equals(
+        add_spaceweather_features(rows, frame).select(_SW_FEATURES)
+    )
     assert filled == {"kp": 3, "f107": 1, "bz_gsm": 1, "solar_wind_speed": 1, "dst": 1}
 
 

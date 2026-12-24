@@ -16,6 +16,11 @@ years and reflect no future information relative to a model trained today;
 the real train/serve consistency concern is that live serving's nowcast Kp
 will be less precise than this historical reprocessed value -- documented
 here, not solved by this module (M4's concern).
+
+Stamps are period starts, not availability times: both sources stamp each
+row at the start of its hour, repeat Kp over its 3-hour block and F10.7 over
+its UTC day. Features use a value only from its period end plus 5 minutes
+(docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
 """
 from __future__ import annotations
 
@@ -449,9 +454,10 @@ def fetch_swpc_live(
 
     Finished periods only: an hour (or Kp block) is used once it has ended
     by `as_of`, so the newest row is the hour before `as_of`'s hour, 1 to 2
-    hours behind `as_of`. `add_spaceweather_features` matches at most one
-    hour back, so its "now" features are null for most of each live hour
-    unless serving bridges the gap (PRO-34).
+    hours behind `as_of`. Since ADR 0012
+    (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md)
+    `add_spaceweather_features` reads the newest finished period directly,
+    so these rows feed its "now" features without a bridge.
 
     One request per feed, sequential, with connect/read timeouts, a decoded
     size cap of `max_bytes` and a `deadline_s` wall-clock limit. No retries

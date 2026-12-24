@@ -35,6 +35,8 @@ benchmark" (placeholder — bikeshed later)
 
 ## 3. Headline result
 
+- The ADR 0006 and storm-study GBT numbers were measured before PRO-23 fixed a
+  space-weather look-ahead (ADR 0012); re-run them before drafting.
 - ADR 0006: GBT beats both climatology and P.533 on Brier at h=0 and h=+3h
   on 20m/15m/10m, all three eval months, by a wide margin (climatology
   ~0.08–0.11, P.533 ~0.31–0.40, GBT ~0.05–0.08 across bands/horizons).

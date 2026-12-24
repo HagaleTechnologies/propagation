@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted.
+Accepted. Superseded in part by [[0012]]: the exact-match reasoning in Decision
+and Consequences no longer applies; every quantity now joins on its
+availability time (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+The point that a quantity's cadence decides its treatment still stands.
 
 ## Context
 

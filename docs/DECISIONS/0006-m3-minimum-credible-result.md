@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted. The GBT numbers below were measured before the PRO-23 fix (ADR 0012) and are pending a re-run.
 
 ## Context
 
@@ -43,6 +43,12 @@ Combined result across all three required bands, all three required
 held-out months (2024-05/07/09 combined), full requested horizon set
 (bonus +24h included beyond the strict h=0/+3h minimum, since P.533's
 cache made it nearly free once computed):
+
+> **Measured before the PRO-23 fix.** The GBT scores in this table were built
+> with space-weather features that read values before they were available
+> (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+> They are kept as first published and have not been re-run. Climatology and
+> P.533 do not read these features.
 
 | band | n | h=0 (clim / P.533 / **GBT**) | h=+3h (clim / P.533 / **GBT**) | h=+24h (clim / P.533 / **GBT**) |
 |---|---|---|---|---|

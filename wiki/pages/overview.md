@@ -29,7 +29,10 @@ confirms GBT genuinely beats both climatology and P.533 on Brier/log-loss
 across 20m+10m and 3 held-out 2024 months incl. the Gannon storm — see
 [[decision-p533-baseline]], [[decision-m1-ladder-exception]], and
 `docs/DECISIONS/0005-m2-acceptance-result.md`. Next step is M3 (scale to
-all bands/horizons, RBN + live PSKReporter) in ROADMAP.md.
+all bands/horizons, RBN + live PSKReporter) in ROADMAP.md. The M2/M3 GBT
+numbers were measured before PRO-23 fixed a space-weather look-ahead
+(`docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md`,
+[[gotcha-spaceweather-availability]]); they are pending a re-run.
 
 ## Where things live
 

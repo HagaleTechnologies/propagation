@@ -1,98 +1,111 @@
 """Space-weather features (ARCHITECTURE.md sec 4 item 4): Kp now + lagged
 3/6/12/24/48h, F10.7 daily + trailing 27-day mean, solar wind Bz/speed, DST.
 
-Exempt from the blocked-CV horizon+lookback gap sum (docs/SPEC-labeling.md
-sec 6 rule 1: "not derived from spots") -- but every value here is computed
-strictly as-of `window_start` (asof-backward join, never a centered window),
-which is the real leakage safeguard independent of any CV gap. See
-tests/test_leakage.py for the dedicated test asserting this.
+Both sources that reach this module -- the OMNI2 hourly archive
+(`fetch_omni2_range`, training and evaluation) and the NOAA SWPC live frame
+(`fetch_swpc_live`, serving) -- stamp each row at the START of the hour it
+describes, repeat Kp over its 3-hour block and repeat F10.7 over its UTC day.
+A start stamp is not the time a value became known, so every quantity is
+joined on its availability time instead (docs/SPEC-labeling.md sec 6 rule 4,
+docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md):
+
+    available_at = end of the period the value describes + AVAILABILITY_DELAY
+
+| quantity             | features              | period                      | tolerance |
+|----------------------|-----------------------|-----------------------------|-----------|
+| Kp                   | kp_now, kp_lag{N}h    | 3-hour block, 00/03/..21 UTC | 4 h       |
+| Bz, wind speed, Dst  | *_now                 | the hour                    | 1 h       |
+| F10.7                | f107_daily, *_27d     | the UTC day                 | 48 h      |
+
+A feature takes the newest period whose `available_at` is at or before the
+prediction time `t = window_start - horizon_hours`, and is null when that
+period became available more than its tolerance before `t` (a real gap). A
+period's value is its last non-null row; a period with only null rows gives
+null rather than an older value. `kp_lag{N}h` is `kp_now` evaluated at
+`t - N h`: the Kp that was available N hours before the prediction time.
+`f107_smoothed_27d` is the mean of the daily F10.7 values that became
+available in the 27 days ending with the day `f107_daily` uses.
+
+Space weather is exempt from the blocked-CV horizon+lookback gap sum
+(docs/SPEC-labeling.md sec 6 rule 1: "not derived from spots"), so this
+availability rule is the leakage safeguard. tests/test_leakage.py checks it:
+changing any value whose period ends after the prediction time never changes
+a feature.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 import polars as pl
+
+# docs/SPEC-labeling.md sec 6 rule 0's Δ_avail: a convention, not a measured
+# publication latency (ADR 0012).
+AVAILABILITY_DELAY = timedelta(minutes=5)
+# Staleness tolerances, measured from availability time (inclusive). One
+# period plus a margin each: a Kp block is 3 h, an hourly mean 1 h (its
+# successor arrives exactly one hour later), an F10.7 day 24 h.
+KP_TOLERANCE = timedelta(hours=4)
+HOURLY_TOLERANCE = timedelta(hours=1)
+F107_TOLERANCE = timedelta(hours=48)
+
+_KP_LAGS_H = {
+    "kp_now": 0, "kp_lag3h": 3, "kp_lag6h": 6, "kp_lag12h": 12, "kp_lag24h": 24, "kp_lag48h": 48,
+}
+_HOURLY = {"bz_gsm": "bz_gsm_now", "solar_wind_speed": "solar_wind_speed_now", "dst": "dst_now"}
+
+
+def _by_availability(
+    omni: pl.DataFrame, cols: list[str], every: str, length: timedelta
+) -> pl.DataFrame:
+    """One row per source period: `available_at` is the period end plus
+    AVAILABILITY_DELAY; each column is the period's last non-null value (null
+    if the period has none)."""
+    end = pl.col("time").dt.truncate(every) + length
+    return (
+        omni.select((end + AVAILABILITY_DELAY).alias("available_at"), *cols)
+        .group_by("available_at", maintain_order=True)
+        .agg(pl.col(c).drop_nulls().last() for c in cols)
+        .sort("available_at")
+    )
 
 
 def add_spaceweather_features(
     labels: pl.DataFrame, omni: pl.DataFrame, horizon_hours: float = 0.0
 ) -> pl.DataFrame:
     """`omni` is `propagation.data.spaceweather.fetch_omni2_range`'s output
-    (hourly, columns time/kp/f107/bz_gsm/solar_wind_speed/dst). All features
-    are as-of `window_start - horizon_hours` (the prediction time) via
-    backward asof joins -- the most recent OMNI hour AT OR BEFORE prediction
-    time, never a future one. `horizon_hours=0` (default) reproduces M2's
-    original as-of-window_start behavior exactly. The returned frame's
-    `window_start` column is restored to the caller's original (unshifted)
-    values before returning, since downstream code joins feature output back
-    onto the label matrix by the label's own real window_start."""
+    (hourly, start-of-hour stamps, columns time/kp/f107/bz_gsm/
+    solar_wind_speed/dst) or the same-schema live frame. Every feature is the
+    value of the newest period that was available (period end +
+    AVAILABILITY_DELAY) at the prediction time `window_start - horizon_hours`,
+    within the per-quantity tolerance, else null (module docstring, ADR 0012).
+    The returned frame's `window_start` column is restored to the caller's
+    original (unshifted) values, since downstream code joins feature output
+    back onto the label matrix by the label's own real window_start."""
     omni = omni.sort("time")
     shift = pl.duration(hours=horizon_hours)
-    labels_sorted = labels.sort("window_start").with_columns(
+    pred = labels.sort("window_start").with_columns(
         (pl.col("window_start") - shift).alias("window_start")
     )
 
-    # 1h tolerance: hourly OMNI2 data means any covered window_start is at
-    # most just under an hour past its backing OMNI row; anything further
-    # (e.g. window_start falling outside OMNI's fetched coverage entirely)
-    # must yield null rather than silently extrapolating an arbitrarily
-    # stale value backward.
-    _TOL = "1h"
+    def _asof(series: pl.DataFrame, lag_h: float, tolerance: timedelta) -> pl.DataFrame:
+        key = pred.select((pl.col("window_start") - pl.duration(hours=lag_h)).alias("_t"))
+        return key.join_asof(
+            series, left_on="_t", right_on="available_at", strategy="backward",
+            tolerance=tolerance,
+        ).drop("_t", "available_at")
 
-    def _asof_lag(hours: float, suffix: str) -> pl.DataFrame:
-        shifted = labels_sorted.with_columns(
-            (pl.col("window_start") - pl.duration(hours=hours)).alias("_lag_time")
-        )
-        joined = shifted.join_asof(
-            omni.select("time", "kp"), left_on="_lag_time", right_on="time",
-            strategy="backward", tolerance=_TOL,
-        )
-        return joined.select(pl.col("kp").alias(f"kp_{suffix}"))
+    kp = _by_availability(omni, ["kp"], "3h", timedelta(hours=3))
+    kp_cols = [_asof(kp, h, KP_TOLERANCE).rename({"kp": name}) for name, h in _KP_LAGS_H.items()]
 
-    kp_now = _asof_lag(0, "now")
-    kp_lag3h = _asof_lag(3, "lag3h")
-    kp_lag6h = _asof_lag(6, "lag6h")
-    kp_lag12h = _asof_lag(12, "lag12h")
-    kp_lag24h = _asof_lag(24, "lag24h")
-    kp_lag48h = _asof_lag(48, "lag48h")
+    hourly = _asof(
+        _by_availability(omni, list(_HOURLY), "1h", timedelta(hours=1)), 0, HOURLY_TOLERANCE
+    ).rename(_HOURLY)
 
-    # Bz/solar-wind-speed/Dst are near-real-time telemetry: an exact-timestamp
-    # match at window_start is legitimately "already known" at that instant,
-    # so these use the default inclusive (allow_exact_matches=True) backward
-    # asof match.
-    other_now = labels_sorted.join_asof(
-        omni.select("time", "bz_gsm", "solar_wind_speed", "dst"),
-        left_on="window_start", right_on="time", strategy="backward", tolerance=_TOL,
-    ).select("bz_gsm", "solar_wind_speed", "dst")
+    daily = _by_availability(omni, ["f107"], "1d", timedelta(days=1)).with_columns(
+        pl.col("f107").rolling_mean_by("available_at", window_size="27d", closed="right")
+        .alias("f107_smoothed_27d")
+    ).rename({"f107": "f107_daily"})
+    f107 = _asof(daily, 0, F107_TOLERANCE)
 
-    # F10.7 is a once-daily ground measurement (observed near local noon) that
-    # OMNI2 backfills across all 24 hourly rows of its UTC day. At the exact
-    # top of a day boundary, that day's own reading has not actually been
-    # taken yet, so exclude exact-timestamp matches here (unlike the
-    # near-real-time fields above) -- this is the leakage-safety distinction
-    # documented at module level, applied precisely at the day-boundary edge
-    # case.
-    f107_daily = labels_sorted.join_asof(
-        omni.select("time", "f107"), left_on="window_start", right_on="time",
-        strategy="backward", tolerance=_TOL, allow_exact_matches=False,
-    ).select(pl.col("f107").alias("f107_daily"))
-
-    # 27-day trailing mean computed on the hourly series directly (equivalent
-    # to a daily-mean-of-daily-means since f107 is constant within a day in
-    # OMNI2). `closed="left"` already excludes each row's own value from its
-    # own trailing aggregate, so no `allow_exact_matches` override is needed
-    # here -- the aggregate anchored at an exact-match row is already
-    # backward-looking only.
-    daily_omni = omni.rolling("time", period="27d", closed="left").agg(
-        pl.col("f107").mean().alias("f107_smoothed_27d")
-    )
-    f107_smoothed = labels_sorted.join_asof(
-        daily_omni, left_on="window_start", right_on="time", strategy="backward", tolerance=_TOL,
-    ).select("f107_smoothed_27d")
-
-    out = pl.concat(
-        [labels_sorted, kp_now, kp_lag3h, kp_lag6h, kp_lag12h, kp_lag24h, kp_lag48h,
-         other_now.rename({"bz_gsm": "bz_gsm_now", "solar_wind_speed": "solar_wind_speed_now",
-                            "dst": "dst_now"}),
-         f107_daily, f107_smoothed],
-        how="horizontal_extend",
-    )
+    out = pl.concat([pred, *kp_cols, hourly, f107], how="horizontal_extend")
     return out.with_columns((pl.col("window_start") + shift).alias("window_start"))

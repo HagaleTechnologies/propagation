@@ -25,6 +25,9 @@ required bands (20m/15m/10m) across the same 3 held-out months — see
 `docs/DECISIONS/0006-m3-minimum-credible-result.md`. Still open for the
 full M3 milestone: RBN extractor, live PSKReporter accumulator, cqdx R2
 backfill, storm-window case studies, TAPR/DCC writeup outline.
+The M2/M3 GBT numbers above were measured before PRO-23 fixed a space-weather
+look-ahead (`docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md`);
+they are pending a re-run.
 
 ## Documents (read in this order)
 

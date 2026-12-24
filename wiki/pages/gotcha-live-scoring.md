@@ -36,13 +36,15 @@ Receiver uptime pads spots 30 minutes before their window, and
 `same_hour_yesterday_open` reads the label at `valid_from` − 24h. Reading
 only 24 hours turns that feature from 0 into null. The scorer reads 24h30m.
 
-## Trap 3: the live space-weather frame lags past the feature tolerance
+## Trap 3: the live space-weather frame ends 1 to 2 hours behind `now`
 
-`fetch_swpc_live` ends 1 to 2 hours behind `now` and the feature code
-matches at most 1 hour back (PRO-34), so most "now" features would be null.
-The scorer bridges the gap by carrying each fresh input's newest value up to
-the anchor hour, never into interior gaps, and records `filled_hours`. The
-feature code is unchanged. See docs/serving.md "The space-weather bridge".
+`fetch_swpc_live` uses finished periods only. Since PRO-23 the feature code
+reads the newest finished period directly (ADR 0012, see
+[[gotcha-spaceweather-availability]]), so those rows feed the "now" features.
+The scorer still bridges each fresh input's newest value up to the anchor
+hour, never into interior gaps, and records `filled_hours`; with current
+feeds that changes no feature. The bridge stays until PRO-34 removes it. See
+docs/serving.md "The space-weather bridge".
 
 ## Trap 4: bundle bands only, and never an empty feature matrix
 
