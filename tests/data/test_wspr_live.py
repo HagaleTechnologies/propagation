@@ -807,7 +807,8 @@ _RUN = re.compile(r"[A-Za-z0-9]+")
 
 
 def _fake_only(call: str) -> bool:
-    return all(run[0] in "Q0" for run in _RUN.findall(call) if len(run) >= 3 and any(c.isdigit() for c in run))
+    """Every run of 3+ characters, with or without a digit, is a made-up one."""
+    return all(run[0] in "Q0" for run in _RUN.findall(call) if len(run) >= 3)
 
 
 def test_committed_fixtures_hold_only_made_up_callsigns():

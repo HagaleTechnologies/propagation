@@ -11,11 +11,14 @@ changed its data.
   C  the first 1.5 MB of wsprspots-2026-05.csv.gz (complete lines only)
   D  the wspr.live rows for C's 26 minutes, matched to C's picks by spot id
 
-Callsigns are scrubbed with Scrubber(seed=25) before anything is written: every
-alphanumeric run of 3 or more characters that contains a digit becomes a
-made-up run of the same length and letter/digit pattern starting with Q or 0
-(ITU allocates no call sign series starting with either). Each row's hygiene
-verdict is checked before and after; the builder refuses to write otherwise.
+Callsigns are scrubbed in two passes before anything is written, so every
+alphanumeric run of 3 or more characters becomes a made-up run of the same
+length and letter/digit pattern starting with Q or 0 (ITU allocates no call
+sign series starting with either). Pass 1, Scrubber(seed=25), maps the runs
+that contain a digit, over every callsign captured. Pass 2, digitless_pass(),
+maps the runs with no digit (calls with no digit, receiver names, suffixes
+like SWL), over the callsigns of the rows written. Each row's hygiene verdict
+is checked before and after; the builder refuses to write otherwise.
 
 Usage:
     uv run python scripts/make_wspr_live_fixtures.py [--out-dir tests/fixtures/wspr_live]
@@ -80,8 +83,8 @@ ARCHIVE_RX, ARCHIVE_TX = 2, 6
 _RUN_SPLIT = re.compile(r"([A-Za-z0-9]+)")
 
 
-def _scrubbable(run: str) -> bool:
-    return len(run) >= 3 and any(c.isdigit() for c in run)
+def _scrubbable(run: str, digitless: bool = False) -> bool:
+    return len(run) >= 3 and any(c.isdigit() for c in run) != digitless
 
 
 def callsign_runs(call: str) -> list[str]:
@@ -90,19 +93,21 @@ def callsign_runs(call: str) -> list[str]:
 
 
 class Scrubber:
-    """Maps every alphanumeric run of 3+ characters containing a digit to a
-    made-up upper-case run of the same length and letter/digit pattern, whose
-    first character is Q (letter) or 0 (digit). The map is built once over
-    every callsign the fixtures hold: it is case-insensitive, consistent,
-    injective, and never outputs a run that occurs in the input. Shorter or
-    digit-free runs and every separator are kept."""
+    """Maps every alphanumeric run of 3+ characters containing a digit (or,
+    with digitless=True, containing no digit) to a made-up upper-case run of
+    the same length and letter/digit pattern, whose first character is Q
+    (letter) or 0 (digit). The map is built once over the callsigns given: it
+    is case-insensitive, consistent, injective, and never outputs a run that
+    occurs in them. Shorter runs, runs of the other kind and every separator
+    are kept."""
 
-    def __init__(self, calls: Iterable[str], seed: int = SEED) -> None:
+    def __init__(self, calls: Iterable[str], seed: int = SEED, *, digitless: bool = False) -> None:
         rng = random.Random(seed)
         runs = {run.upper() for call in calls for run in callsign_runs(call)}
         taken = set(runs)
+        self.digitless = digitless
         self.mapping: dict[str, str] = {}
-        for run in sorted(r for r in runs if _scrubbable(r)):
+        for run in sorted(r for r in runs if _scrubbable(r, digitless)):
             while True:
                 fake = "".join(
                     ("Q" if c.isalpha() else "0") if i == 0
@@ -118,7 +123,7 @@ class Scrubber:
         parts = _RUN_SPLIT.split(call)
         out = []
         for i, part in enumerate(parts):
-            if i % 2 == 1 and _scrubbable(part):
+            if i % 2 == 1 and _scrubbable(part, self.digitless):
                 out.append(self.mapping[part.upper()])
             else:
                 out.append(part)
@@ -146,6 +151,24 @@ def scrub_archive_line(line: str, spot_id: int, scrub: Scrubber) -> str:
     parts[ARCHIVE_RX] = scrub(parts[ARCHIVE_RX])
     parts[ARCHIVE_TX] = scrub(parts[ARCHIVE_TX])
     return ",".join(parts)
+
+
+def digitless_pass(
+    rows: Sequence[list[Any]], agree_rows: Sequence[list[Any]], lines: Sequence[str], seed: int = SEED
+) -> tuple[Scrubber, list[list[Any]], list[list[Any]], list[str]]:
+    """Pass 2: map the digit-free runs of 3+ characters in the rows written
+    (hour rows, agreement rows without id, archive lines). Pass 1 neither adds
+    nor removes a digit-free run, so running this on pass 1's output and
+    running it on the committed fixtures give the same map."""
+    calls = [r[RX] for r in [*rows, *agree_rows]] + [r[TX] for r in [*rows, *agree_rows]]
+    calls += [ln.split(",")[ARCHIVE_RX] for ln in lines] + [ln.split(",")[ARCHIVE_TX] for ln in lines]
+    scrub = Scrubber(calls, seed=seed, digitless=True)
+    return (
+        scrub,
+        [scrub_json_row(r, scrub) for r in rows],
+        [scrub_json_row(r, scrub) for r in agree_rows],
+        [scrub_archive_line(ln, int(ln.split(",")[0]), scrub) for ln in lines],
+    )
 
 
 def check_json_verdicts(before: Sequence[list[Any]], after: Sequence[list[Any]]) -> None:
@@ -243,21 +266,23 @@ def main(argv: list[str] | None = None) -> int:
     calls += [r[RX + 1] for r in matched] + [r[TX + 1] for r in matched]
     scrub = Scrubber(calls, seed=SEED)
 
-    trimmed_s = [scrub_json_row(r, scrub) for r in trimmed]
-    matched_s = [scrub_json_row(r, scrub, offset=1) for r in matched]
+    trimmed_1 = [scrub_json_row(r, scrub) for r in trimmed]
+    matched_1 = [scrub_json_row(r, scrub, offset=1) for r in matched]
     new_ids = {old: new for new, old in enumerate(pick_ids, start=1)}
-    picks_s = [scrub_archive_line(ln, new_ids[int(ln.split(",")[0])], scrub) for ln in picks]
+    picks_1 = [scrub_archive_line(ln, new_ids[int(ln.split(",")[0])], scrub) for ln in picks]
+    scrub2, trimmed_s, agree_s, picks_s = digitless_pass(trimmed_1, [r[1:] for r in matched_1], picks_1)
 
     check_json_verdicts(trimmed, trimmed_s)
-    check_json_verdicts([r[1:] for r in matched], [r[1:] for r in matched_s])
+    check_json_verdicts([r[1:] for r in matched], agree_s)
     check_archive_verdicts(picks, picks_s)
-    check_no_real_runs(
-        [r[RX] for r in trimmed_s + [m[1:] for m in matched_s]]
-        + [r[TX] for r in trimmed_s + [m[1:] for m in matched_s]]
+    written = (
+        [r[RX] for r in trimmed_s + agree_s]
+        + [r[TX] for r in trimmed_s + agree_s]
         + [ln.split(",")[ARCHIVE_RX] for ln in picks_s]
-        + [ln.split(",")[ARCHIVE_TX] for ln in picks_s],
-        scrub,
+        + [ln.split(",")[ARCHIVE_TX] for ln in picks_s]
     )
+    check_no_real_runs(written, scrub)
+    check_no_real_runs(written, scrub2)
 
     hour = dict(a)
     hour["data"] = trimmed_s
@@ -266,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     _write_gz(out_dir / "20m-2026-12-22T14.json.gz", json.dumps(hour, separators=(",", ":")))
     _write_gz(out_dir / "agree-archive.csv.gz", "".join(ln + "\n" for ln in picks_s))
     meta = [m for m in d["meta"] if m.get("name") != "id"]
-    agree = {"meta": meta, "data": [r[1:] for r in matched_s], "rows": len(matched_s)}
+    agree = {"meta": meta, "data": agree_s, "rows": len(agree_s)}
     _write_gz(out_dir / "agree-response.json.gz", json.dumps(agree, separators=(",", ":")))
 
     codes = {}
@@ -275,7 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"A: {len(a_rows)} rows; B: {len(b_rows)} rows, picked {len(b_picks)} {per_code}")
     print(f"C: {len(archive_lines)} complete archive lines, picked {len(picks)}; code mix {codes}")
     print(f"D: {len(d['data'])} rows, matched {len(matched)}")
-    print(f"hour fixture: {len(trimmed_s)} rows; runs mapped {len(scrub.mapping)}")
+    print(f"hour fixture: {len(trimmed_s)} rows; runs mapped {len(scrub.mapping)} with a digit, "
+          f"{len(scrub2.mapping)} without")
     for name in ("20m-2026-12-22T14.json.gz", "agree-response.json.gz"):
         result = extract_wspr_live_response(gzip.decompress((out_dir / name).read_bytes()))
         print(f"{name}: n_lines_read {result.n_lines_read}, n_parsed {result.n_parsed}, "

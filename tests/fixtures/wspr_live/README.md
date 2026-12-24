@@ -3,9 +3,10 @@
 Captured at 2026-12-24T12:17Z by `uv run python scripts/make_wspr_live_fixtures.py`
 from `https://db1.wspr.live/` (GET, User-Agent `propagation-wspr-live/1`) and
 `http://www.wsprnet.org/archive/wsprspots-2026-05.csv.gz` (one range request).
-CI never fetches these URLs. Callsigns and spot ids are replaced; grids, times,
-frequencies, power and S/N are as served. The site warns that its data may
-hold duplicates and false spots; these files keep them as served.
+CI never fetches these URLs. Every callsign run of 3 or more characters and
+every archive spot id is replaced; grids, times, frequencies, power and S/N are
+as served. The site warns that its data may hold duplicates and false spots;
+these files keep them as served.
 
 ## Requests
 
@@ -44,15 +45,31 @@ server's `statistics` block (query timing) in the hour file differed.
 ## Scrub rule
 
 Each callsign is split into alphanumeric runs and separators. Every run of 3
-or more characters that contains a digit (case-insensitive) becomes a made-up
-upper-case run of the same length and letter/digit pattern. Its first
-character is `Q` for a letter or `0` for a digit (ITU allocates no call sign
-series starting with either); the others come from `random.Random(25)`. Every
-other run and separator is kept, so `/MM`, `/P`, `-1` and `DL/` survive. One
-map covers every field and file, is injective, and never outputs a run that
-occurs in the input (1,766 runs mapped). The builder checked that every row's
-`is_qualifying_spot` verdict is the same before and after scrubbing and that
-no real run remains.
+or more characters becomes a made-up upper-case run of the same length and
+letter/digit pattern, in two passes:
+
+- Pass 1 maps the runs that contain a digit (case-insensitive), over every
+  callsign the builder captured: 1,766 runs.
+- Pass 2 (`digitless_pass`) maps the runs with no digit, over the callsigns of
+  the rows written: 16 runs. These are calls with no digit (two coast
+  stations), receiver names and suffixes such as `/SWL` or `-KIWI`.
+
+Each made-up run starts with `Q` for a letter or `0` for a digit (ITU
+allocates no call sign series starting with either); the other characters
+come from `random.Random(25)`. Runs shorter than 3 characters and every
+separator are kept, so `/MM`, `/P`, `-1` and `DL/` survive. Each pass's map
+covers every field and file, is injective, and never outputs a run that occurs
+in its input. The builder checks that every row's `is_qualifying_spot` verdict
+is the same before and after scrubbing and that no real run remains.
+
+The capture above ran pass 1 only. Pass 2 was applied to the committed files
+offline at 2026-12-24T13:58Z with the builder's own `digitless_pass`: 116 rows
+or lines changed, only in the callsign fields, with every hygiene verdict the
+same. Pass 1 neither adds nor removes a digit-free run, so a fresh run of the
+builder writes the same rows: a run of the two-pass builder at
+2026-12-24T14:00Z gave rows identical to the committed files in all three
+(only the hour file's `statistics` block differed). The counts below did not
+change.
 
 ## Counts the tests assert
 

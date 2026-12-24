@@ -140,14 +140,18 @@ docs/wspr-live.md.
     gives the same rows. CI never touches the network.
 
 17. **Scrub rule.** Each callsign is split into alphanumeric runs and
-    separators. Every run of 3 or more characters that contains a digit is
-    replaced by a made-up run of the same length and letter/digit pattern,
-    starting with `Q` for a letter or `0` for a digit (no ITU call sign
-    series starts with either). The rest comes from `random.Random(25)`.
-    Other runs and separators are kept. The map is shared by all fields and
-    files, never maps two runs to one, and never outputs a run found in the
-    input. Pattern and length decide every hygiene verdict, so no verdict
-    changes.
+    separators. Every run of 3 or more characters is replaced by a made-up
+    run of the same length and letter/digit pattern, starting with `Q` for a
+    letter or `0` for a digit (no ITU call sign series starts with either).
+    The rest comes from `random.Random(25)`. Pass 1 maps the runs that
+    contain a digit, over every callsign captured. Pass 2 maps the runs with
+    no digit, over the callsigns of the rows written: real calls can have no
+    digit (two coast stations in the capture had none), and neither do
+    receiver names or suffixes like `/SWL`. Shorter runs and separators are
+    kept, so `/MM`, `/P`, `-1` and `DL/` survive. Each pass's map is shared
+    by all fields and files, never maps two runs to one, and never outputs a
+    run found in its input. Pattern and length decide every hygiene verdict,
+    so no verdict changes.
 
 ## Evidence
 
