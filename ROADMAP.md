@@ -51,8 +51,11 @@ solar-dependent — the hard case worth proving early).
 
 ## M4 — Serving + cqdx integration
 
-- **Status (PRO-29):** `serving/score.py` exists (see `docs/serving.md`);
-  scheduling, publishing and the scoreboard are not built.
+- **Status (PRO-29, PRO-30):** `serving/score.py` writes one surface per run
+  (see `docs/serving.md`), and `serving/cycle.py` scores, validates and
+  publishes it to a directory each time a scheduler runs it (see
+  `docs/publishing.md`); uploading, a public address, alerts and the
+  scoreboard are not built.
 - `serving/score.py` emits `prediction-surface.v1` JSON every 15 min (launchd
   on the Mac first); contract schema + docs published in `contracts/`
   (mirrored to dispensa if adopted ecosystem-wide).

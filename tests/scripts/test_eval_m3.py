@@ -694,7 +694,10 @@ def test_acceptance_marks_missing_sources_or_predictions_unverified(tmp_path):
     assert report["status"] == "unverified" and "gbt_augmented" in report["reason"]
 
 
-def test_default_eval_preserves_existing_reports_and_does_not_discover_optional_inputs(tmp_path, monkeypatch):
+def _setup_default_eval(tmp_path, monkeypatch, horizons=("0",)):
+    """Default-mode (sweep) setup shared by the default-eval tests: tiny
+    WSPRnet archives, faked models/inputs, optional inputs that must not be
+    discovered. Returns (m3 module, data_dir)."""
     import eval_m3 as m3
 
     data_dir = tmp_path / "data"
@@ -747,13 +750,18 @@ def test_default_eval_preserves_existing_reports_and_does_not_discover_optional_
     monkeypatch.setattr(m3, "ssn_by_month", lambda months, cache_dir: {})
 
     argv = [
-        "eval_m3.py", "--bands", "20m", "--horizons", "0",
+        "eval_m3.py", "--bands", "20m", "--horizons", *horizons,
         "--train-months", "2026-01", "--eval-months", "2026-03",
         "--data-dir", str(data_dir),
     ]
     monkeypatch.setattr("sys.argv", argv)
+    return m3, data_dir
+
+
+def test_default_eval_preserves_existing_reports_and_does_not_discover_optional_inputs(tmp_path, monkeypatch):
     import contextlib
 
+    m3, data_dir = _setup_default_eval(tmp_path, monkeypatch)
     out = _io.StringIO()
     with contextlib.redirect_stdout(out):
         m3.main()
@@ -762,6 +770,44 @@ def test_default_eval_preserves_existing_reports_and_does_not_discover_optional_
     assert table.exists()
     assert not (data_dir / "reports" / "m3" / "acceptance").exists()
     assert "wrote" in out.getvalue()
+
+
+def test_default_eval_writes_one_comparison_across_bands_and_horizons(tmp_path, monkeypatch):
+    import contextlib
+
+    m3, data_dir = _setup_default_eval(tmp_path, monkeypatch, horizons=("0", "3"))
+    out = _io.StringIO()
+    with pytest.warns(UserWarning, match="fewer than 14"), contextlib.redirect_stdout(out):
+        m3.main()
+
+    report_dir = data_dir / "reports" / "m3"
+    assert (report_dir / "comparison_table.csv").exists()
+    payload = _json.loads((report_dir / "comparison.json").read_text())
+    assert payload["label"] == "m3"
+    slice_horizons = {r["horizon_hours"] for r in payload["rows"] if r["scope"] == "slice"}
+    assert slice_horizons == {0.0, 3.0}
+    assert payload["adoption"] is not None
+    assert "Adoption rule" in out.getvalue()
+    for h in ("h0", "h3"):
+        assert (report_dir / "mid" / h / "headline_table.csv").read_text().count("\n") == 4
+
+
+def test_write_band_group_reports_collects_one_summary_per_group(tmp_path):
+    ts = datetime(2026, 6, 15, 6, 0, tzinfo=timezone.utc)
+    labels = pl.DataFrame({
+        "window_start": [ts, ts, ts],
+        "tx_field": ["EM", "EM", "EM"], "rx_field": ["PM", "PM", "PM"],
+        "band": ["20m", "160m", "6m"], "open": [1, 0, 1],
+    }, schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+    models = {"climatology": ConstantModel(0.7), "p533": ConstantModel(0.6), "gbt": ConstantModel(0.5)}
+    summaries = []
+    write_band_group_reports(models, labels, horizon_hours=0.0, out_dir=tmp_path, summaries=summaries)
+    assert len(summaries) == 3
+    assert sorted(b for s in summaries for b in s.slices["band"].to_list()) == ["160m", "20m", "6m"]
+    assert all(s.slices["horizon_hours"].to_list() == [0.0] for s in summaries)
+    for group in ("low", "mid", "high"):
+        table = (tmp_path / group / "h0" / "headline_table.csv").read_text()
+        assert table.count("\n") == 4
 
 
 def test_acceptance_loader_normalizes_legacy_pskreporter_dtypes(tmp_path):

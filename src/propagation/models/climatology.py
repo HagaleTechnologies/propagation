@@ -31,7 +31,11 @@ class ClimatologyModel:
         if self._rates is None:
             raise RuntimeError("call fit() before predict()")
         working = cells.with_columns(pl.col("window_start").dt.hour().alias("hour_of_day"))
+        # maintain_order="left": callers pair predictions with the input by
+        # position (propagation.eval.compare.aligned_p_open, PRO-33), and
+        # polars does not promise left-join row order unless asked.
         joined = working.join(
-            self._rates, on=["tx_field", "rx_field", "band", "hour_of_day"], how="left"
+            self._rates, on=["tx_field", "rx_field", "band", "hour_of_day"], how="left",
+            maintain_order="left",
         )
         return joined.with_columns(pl.col("p_open").fill_null(self._global_rate))

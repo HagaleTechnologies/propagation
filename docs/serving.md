@@ -6,8 +6,10 @@ space-weather frame and a model bundle into one `prediction-surface.v1` file
 read the file is in docs/SPEC-contract-notes.md, including its
 `## Live surfaces` section. This page is for whoever runs the command.
 
-Scheduling (a 15-minute loop), publishing (object storage, HTTP, KV) and the
-live scoreboard are not built. The command writes one file and exits.
+This command writes one file and exits. `python -m propagation.serving.cycle`
+(PRO-30, docs/publishing.md) runs the same scoring for an outside scheduler
+and publishes the result at a stable name; uploading and the live scoreboard
+are not built.
 
 ## The command
 

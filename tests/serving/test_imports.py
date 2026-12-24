@@ -53,3 +53,16 @@ def test_score_uses_only_the_shared_builders():
 def test_package_init_does_not_import_score():
     imports = _imports(SERVING / "__init__.py")
     assert imports == []
+
+
+def test_publish_imports_no_heavy_modules():
+    """PRO-30 AC15: a thin host can import the publisher without the scorer."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, propagation.serving.publish; "
+        "print(sorted(m for m in ('polars', 'lightgbm', 'propagation.serving.score') if m in sys.modules))"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert proc.stdout.strip() == "[]"

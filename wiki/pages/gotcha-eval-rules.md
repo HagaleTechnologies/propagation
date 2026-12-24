@@ -7,9 +7,11 @@ maintainer: agent
 sources:
   - ARCHITECTURE.md
   - docs/SPEC-labeling.md
+  - docs/DECISIONS/0011-day-level-comparison-and-adoption-rule.md
+  - src/propagation/eval/compare.py
 verified:
-  commit: 5431900
-  date: 2026-07-19
+  commit: 825cdcd
+  date: 2026-12-24
 links:
   - overview
   - decision-monitor-normalized-negatives
@@ -66,3 +68,20 @@ Normative rules (ARCHITECTURE.md §6, docs/SPEC-labeling.md §6):
   this (cohort SHA-256 in the report, augmented arm refit on training-only
   augmentation, full-precision paired Brier delta). Freeze the split months
   before scoring; never let the private arm change the labeled population.
+
+## Day-level comparison (PRO-33)
+
+Model-vs-P.533 claims come from `src/propagation/eval/compare.py`, which
+writes `comparison_table.csv` and `comparison.json` beside the headline. The
+rule and its thresholds are normative in
+docs/DECISIONS/0011-day-level-comparison-and-adoption-rule.md. Three traps:
+
+- **Row counts overstate the evidence.** Rows on one UTC day are correlated.
+  Copying every row 100 times narrows a row-level standard error tenfold but
+  leaves the day-level interval unchanged. Read `n_days`, not `n_pairs`; a
+  scope under 14 days warns.
+- **Two log losses.** The comparison clips log loss to [0.005, 0.995]; the
+  headline keeps its 1e-12 clip. Do not compare a `log_loss_clipped` value
+  with a `headline_table.csv` log loss.
+- **Float tolerance.** The copied-rows interval matches the original only to
+  float tolerance (summation order differs), so tests use `pytest.approx`.

@@ -1,6 +1,11 @@
 {
+<<<<<<< HEAD
   "generated_at": "2026-12-24T15:39:42Z",
   "head_commit": "c0dbb66",
+=======
+  "generated_at": "2026-12-24T16:51:06Z",
+  "head_commit": "18d32a4",
+>>>>>>> e4950626e27b99cee8cddecacd98dcb57f57981b
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -133,7 +138,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:f64ec14cddb2268770bc2ace3d46abaa6f806ffb2c68c280fb2476d18f38b579",
+      "hash": "sha256:78868072e5d85434339f922d6811b61f09b982d331719a3fd0bd5062b240ea66",
       "id": "gotcha-eval-rules",
       "kind": "gotcha",
       "links": [
@@ -146,12 +151,14 @@
       "path": "pages/gotcha-eval-rules.md",
       "sources": [
         "ARCHITECTURE.md",
-        "docs/SPEC-labeling.md"
+        "docs/SPEC-labeling.md",
+        "docs/DECISIONS/0011-day-level-comparison-and-adoption-rule.md",
+        "src/propagation/eval/compare.py"
       ],
       "status": "current",
       "title": "What will bite you about evaluation (blocked CV, full label set)?",
-      "verified_commit": "5431900",
-      "verified_date": "2026-07-19",
+      "verified_commit": "825cdcd",
+      "verified_date": "2026-12-24",
       "visibility": "private"
     },
     {
@@ -307,6 +314,28 @@
       "visibility": "private"
     },
     {
+      "hash": "sha256:cc5bf9367b0b11024584ef4c0093107fde5ebde02f17572a162c6f53e635dd99",
+      "id": "gotcha-publishing",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface",
+        "gotcha-live-scoring"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-publishing.md",
+      "sources": [
+        "src/propagation/serving/publish.py",
+        "src/propagation/serving/cycle.py",
+        "docs/publishing.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when publishing prediction surfaces to the stable latest.json.gz path?",
+      "verified_commit": "825cdcd",
+      "verified_date": "2026-12-24",
+      "visibility": "private"
+    },
+    {
       "hash": "sha256:59a38cde6f0df236fd0f0fb3622567c58ef4c3f8a2831cf73c10556ef8a20e1f",
       "id": "gotcha-qa-diurnal-checks",
       "kind": "gotcha",
@@ -396,13 +425,14 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:52c133cbf72eccadd165e9d9c2623ac6e897186983d442af2b39eac377ce24cb",
+      "hash": "sha256:a1ff3d6570fad10d1d925419d563896da35ef5d4d611d1114caa121e72e3f450",
       "id": "interface-prediction-surface",
       "kind": "interface",
       "links": [
         "overview",
         "decision-prediction-contract",
-        "gotcha-live-scoring"
+        "gotcha-live-scoring",
+        "gotcha-publishing"
       ],
       "locked": false,
       "maintainer": "agent",
@@ -410,11 +440,12 @@
       "sources": [
         "contracts/prediction-surface.v1.schema.json",
         "docs/SPEC-contract-notes.md",
-        "docs/serving.md"
+        "docs/serving.md",
+        "docs/publishing.md"
       ],
       "status": "current",
       "title": "What contract does this repo expose for HF band-opening predictions?",
-      "verified_commit": "889762f",
+      "verified_commit": "825cdcd",
       "verified_date": "2026-12-24",
       "visibility": "private"
     },

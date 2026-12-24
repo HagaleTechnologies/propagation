@@ -581,39 +581,59 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class ScoreInputError(Exception):
+    """An input could not be read; the message is the `failed:` text `main`
+    prints (it may name a local path)."""
+
+
 def _fail(message: str) -> int:
     print(f"failed: {message}", file=sys.stderr)
     return 1
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    now = _to_utc_seconds(args.now or datetime.now(timezone.utc))
+def run_score(
+    bundle_dir: Path | str, spots_dir: Path | str, space_weather: Path | str, now: datetime
+) -> ScoreResult:
+    """Load the bundle, read space weather (a Parquet path, or "live" for
+    SWPC's feeds) and the spot files, and score at `now`. A missing or broken
+    input raises ScoreInputError with the message `main` prints after
+    `failed: `. The document is not validated here."""
+    now = _to_utc_seconds(now)
     _, valid_from, _ = issue_times(now)
 
     try:
-        bundle = ModelBundle.load(args.bundle)
+        bundle = ModelBundle.load(bundle_dir)
     except (ValueError, OSError) as exc:
-        return _fail(f"bundle {args.bundle}: {exc}")
+        raise ScoreInputError(f"bundle {bundle_dir}: {exc}") from exc
 
     feeds: Mapping[str, FeedStatus] | None = None
-    if args.space_weather == "live":
+    if str(space_weather) == "live":
         live = fetch_swpc_live(now)
-        space_weather, feeds = live.frame, live.feeds
+        frame, feeds = live.frame, live.feeds
     else:
         try:
-            space_weather = read_space_weather(args.space_weather)
+            frame = read_space_weather(space_weather)
         except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
-            return _fail(f"space weather {args.space_weather}: {exc}")
+            raise ScoreInputError(f"space weather {space_weather}: {exc}") from exc
 
     try:
-        spots, n_files = read_spot_files(args.spots_dir, valid_from - HISTORY_LOOKBACK, now, bundle.bands)
+        spots, n_files = read_spot_files(spots_dir, valid_from - HISTORY_LOOKBACK, now, bundle.bands)
     except ValueError as exc:
-        return _fail(str(exc))
+        raise ScoreInputError(str(exc)) from exc
     except OSError as exc:
-        return _fail(f"spot directory {args.spots_dir}: {exc}")
+        raise ScoreInputError(f"spot directory {spots_dir}: {exc}") from exc
 
-    result = score(bundle, spots, space_weather, now, feeds=feeds, spot_files=n_files)
+    return score(bundle, spots, frame, now, feeds=feeds, spot_files=n_files)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    now = _to_utc_seconds(args.now or datetime.now(timezone.utc))
+
+    try:
+        result = run_score(args.bundle, args.spots_dir, args.space_weather, now)
+    except ScoreInputError as exc:
+        return _fail(str(exc))
 
     problems = validate(result.document, now)
     if problems:
@@ -640,6 +660,7 @@ __all__ = [
     "INPUT_ORDER",
     "LIMITS_S",
     "InputStatus",
+    "ScoreInputError",
     "ScoreResult",
     "abstains_on",
     "active_cells",
@@ -652,6 +673,7 @@ __all__ = [
     "prepare_spots",
     "read_space_weather",
     "read_spot_files",
+    "run_score",
     "score",
     "to_pct",
     "write_surface",

@@ -44,6 +44,16 @@ from propagation.data.rbn import LocationResolver, download_rbn_archive, extract
 from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
 from propagation.data.spaceweather import fetch_omni2_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet_bands
+from propagation.eval.compare import (
+    PairSummary,
+    aligned_p_open,
+    combine_summaries,
+    compare_models,
+    format_comparison,
+    pair_predictions,
+    summarize_pairs,
+    write_comparison,
+)
 from propagation.eval.metrics import brier_score, log_loss_score
 from propagation.eval.report import write_headline_report
 from propagation.eval.splits import blocked_cv_gap_hours
@@ -182,10 +192,16 @@ def enforce_blocked_cv_gap(
 
 def write_band_group_reports(
     models: dict[str, object], labels: pl.DataFrame, horizon_hours: float, out_dir: Path,
+    *, summaries: list[PairSummary] | None = None,
 ) -> dict[str, dict[str, dict]]:
     """Same pattern as scripts/eval_m2.py::write_three_model_slice_reports,
     sliced by BAND_GROUPS instead of storm/quiet. `labels` must carry `open`
-    and `band`. Writes <out_dir>/<group>/h<N>/headline_table.csv."""
+    and `band`. Writes <out_dir>/<group>/h<N>/headline_table.csv.
+
+    PRO-33: when `summaries` is a list, appends one per-day PairSummary
+    (propagation.eval.compare) per non-empty group, for one comparison
+    report across every band and horizon of the run. headline_table.csv is
+    unchanged."""
     out_dir = Path(out_dir)
     labeled = labels.with_columns(
         pl.col("band").map_elements(_band_group, return_dtype=pl.Utf8).alias("band_group")
@@ -197,8 +213,13 @@ def write_band_group_reports(
         if sl.height == 0:
             continue
         group_dir = out_dir / group / f"h{int(horizon_hours)}"
+        p_open: dict[str, pl.Series] = {}
         for model_name, model in models.items():
-            pred = model.predict(sl).drop_nulls("p_open")
+            raw = model.predict(sl)
+            if summaries is not None:
+                p_open[model_name] = aligned_p_open(sl, raw, model_name)
+            pred = raw.drop_nulls("p_open")
+            del raw
             if pred.height == 0:
                 print(f"{model_name} abstained on all {sl.height} rows in group {group!r} h={horizon_hours} — skipping")
                 continue
@@ -208,6 +229,10 @@ def write_band_group_reports(
                 model_name=model_name,
                 out_dir=group_dir,
             )
+        if summaries is not None:
+            summaries.append(summarize_pairs(
+                pair_predictions(sl, p_open), list(models), horizon_hours=horizon_hours,
+            ))
     return results
 
 
@@ -851,6 +876,7 @@ def main() -> None:
     )
 
     out_dir = args.data_dir / "reports" / "m3"
+    summaries: list[PairSummary] = []
     for horizon_hours in args.horizons:
         train_matrix = build_feature_matrix(
             train_labels, full_history=train_labels, omni=omni, horizon_hours=horizon_hours
@@ -868,10 +894,19 @@ def main() -> None:
             f"peak_rss_mib={peak_rss_mib():.0f} after the h={horizon_hours}h GBT fit",
             file=sys.stderr,
         )
-        results = write_band_group_reports(models, eval_matrix, horizon_hours, out_dir)
+        results = write_band_group_reports(
+            models, eval_matrix, horizon_hours, out_dir, summaries=summaries
+        )
         print(f"h={horizon_hours}h: {results}")
 
     print(f"wrote {out_dir}/{{low,mid,high}}/h<N>/headline_table.csv")
+    if summaries:
+        report = compare_models(combine_summaries(summaries), label="m3")
+        csv_path, json_path = write_comparison(report, out_dir)
+        print(format_comparison(report))
+        print(f"wrote {csv_path} and {json_path}")
+    else:
+        print("no comparison written: every band group was empty")
     print(f"peak_rss_mib={peak_rss_mib():.0f} at the end of the run", file=sys.stderr)
 
 

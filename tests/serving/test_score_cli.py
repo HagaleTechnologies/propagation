@@ -273,3 +273,18 @@ def test_surface_file_gets_the_umask_mode(live_case, tmp_path, capsys):
         os.umask(old)
     capsys.readouterr()
     assert out.stat().st_mode & 0o777 == 0o644
+
+
+def test_run_score_raises_score_input_error(live_case, tmp_path, capsys):
+    """PRO-30 AC15: the shared input path raises the text `main` prints."""
+    from propagation.serving.score import ScoreInputError, run_score
+
+    missing = tmp_path / "nope"
+    with pytest.raises(ScoreInputError) as raised:
+        run_score(missing, live_case.spots_dir, live_case.space_weather_path, live_case.now)
+    out = tmp_path / "x.json"
+    assert main(_args(live_case, live_case.spots_dir, out, bundle=missing)) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("failed: ")
+    assert err.splitlines()[0] == f"failed: {raised.value}"
+    assert not out.exists()

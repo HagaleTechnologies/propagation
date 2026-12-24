@@ -41,3 +41,21 @@ def test_predict_falls_back_to_global_rate_for_unseen_cell():
 def test_predict_before_fit_raises():
     with pytest.raises(RuntimeError):
         ClimatologyModel().predict(pl.DataFrame())
+
+
+def test_predict_keeps_the_input_row_order():
+    # PRO-33: eval pairs predictions with the input by position, so the
+    # left join must not reorder rows.
+    import random
+
+    rng = random.Random(0)
+    rows = [
+        _label_row(rng.randrange(24), rng.randrange(2), tx=f"T{rng.randrange(50)}",
+                   rx=f"R{rng.randrange(50)}", band=rng.choice(["20m", "15m", "10m"]))
+        for _ in range(20_000)
+    ]
+    frame = pl.DataFrame(rows, schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+    model = ClimatologyModel().fit(frame)
+    cells = frame.sample(fraction=1.0, shuffle=True, seed=1)
+    keys = ["window_start", "tx_field", "rx_field", "band"]
+    assert model.predict(cells).select(keys).equals(cells.select(keys))
