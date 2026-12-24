@@ -343,9 +343,10 @@ def bridge_space_weather(
 ) -> tuple[pl.DataFrame, dict[str, int]]:
     """Carry each fresh input's newest value forward to the anchor hour.
 
-    The live SWPC frame ends 1 to 2 hours before `now` and the space-weather
-    features match at most one hour back (PRO-34), so without this the "now"
-    features would be null for most of each hour. Rows stamped after `now`
+    The live SWPC frame ends 1 to 2 hours before `now`. Since ADR 0012 the
+    features read the newest finished period, so with current feeds this
+    changes no feature; it still carries a value forward when a feed lags.
+    Rows stamped after `now`
     are dropped; null hourly rows are appended up to `anchor` when the frame
     ends before it; then, for each input whose status is ok, rows after its
     newest value up to and including `anchor` take that value. Interior gaps

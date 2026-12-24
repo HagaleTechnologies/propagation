@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted. The GBT numbers below were measured before the PRO-23 fix (ADR 0012) and are pending a re-run.
 
 ## Context
 
@@ -37,6 +37,12 @@ perfectly proxy `open`) to catch a recurrence under a different name.
 Post-fix, both required bands clear the acceptance bar across all three
 held-out months combined (n=31.7M rows for 20m, smaller for 10m given
 lower spot volume on that band):
+
+> **Measured before the PRO-23 fix.** The GBT scores in this table were built
+> with space-weather features that read values before they were available
+> (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+> They are kept as first published and have not been re-run. Climatology and
+> P.533 do not read these features.
 
 | band | slice | climatology Brier | P.533 Brier | **GBT Brier** | climatology log-loss | P.533 log-loss | **GBT log-loss** |
 |---|---|---|---|---|---|---|---|

@@ -86,3 +86,8 @@ features are null for most of each live hour unless serving bridges the gap.
 Changing that tolerance would change training behaviour that
 `tests/test_leakage.py` pins, so the gap is left to M4 serving and tracked as
 PRO-34.
+
+Update (PRO-23, ADR 0012): the feature code now joins each value on its
+period end plus 5 minutes, with tolerances of 4 h (Kp), 1 h (hourly means)
+and 48 h (F10.7), so the newest finished live rows feed the "now" features
+directly. The paragraph above describes the state before that change.

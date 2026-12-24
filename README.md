@@ -56,6 +56,14 @@ is *actually doing* (autoregressive spot history + live space weather) beat
    construction method (especially observation-bias handling) as a first-class
    contribution.
 
+**Published scores (PRO-23).** The M2 and M3 GBT scores
+(docs/DECISIONS/0005-m2-acceptance-result.md,
+docs/DECISIONS/0006-m3-minimum-credible-result.md) and the storm case
+studies (docs/storm-case-studies.md) were measured before PRO-23 fixed a
+space-weather look-ahead
+(docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+They may be optimistic and are pending a re-run.
+
 ## Licensing & boundaries
 
 This repo is intended to be **open source** (MIT OR Apache-2.0 dual license,

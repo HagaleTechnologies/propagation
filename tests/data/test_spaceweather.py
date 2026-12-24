@@ -382,16 +382,19 @@ def test_live_frame_feeds_the_spaceweather_features():
     )
     out = add_spaceweather_features(labels, _replay().frame)
     row = out.row(0, named=True)
-    assert row["kp_lag3h"] == pytest.approx(2 / 3)
+    # Each value counts from its period end + 5 min (ADR 0012): the newest
+    # finished Kp block, hour and UTC day as of 14:00.
+    assert row["kp_now"] == pytest.approx(2 / 3)
+    assert row["kp_lag3h"] == pytest.approx(1.0)
     assert row["kp_lag6h"] == pytest.approx(1.0)
-    assert row["kp_lag12h"] == pytest.approx(1 / 3)
-    assert row["kp_lag24h"] == pytest.approx(4 / 3)
-    assert row["kp_lag48h"] == pytest.approx(2 / 3)
-    assert row["bz_gsm_now"] == pytest.approx(1.155)
-    assert row["solar_wind_speed_now"] == pytest.approx(310.798333, abs=1e-6)
-    assert row["dst_now"] == 19.0
-    assert row["f107_daily"] == 84.0
-    assert row["f107_smoothed_27d"] == pytest.approx(104.458333, abs=1e-6)
+    assert row["kp_lag12h"] == pytest.approx(4 / 3)
+    assert row["kp_lag24h"] == pytest.approx(7 / 3)
+    assert row["kp_lag48h"] == pytest.approx(1 / 3)
+    assert row["bz_gsm_now"] == pytest.approx(0.696333, abs=1e-6)
+    assert row["solar_wind_speed_now"] == pytest.approx(311.261667, abs=1e-6)
+    assert row["dst_now"] == pytest.approx(17.0)
+    assert row["f107_daily"] == pytest.approx(84.0)
+    assert row["f107_smoothed_27d"] == pytest.approx(104.518519, abs=1e-6)
 
 
 def test_empty_feed_is_listed_as_missing():

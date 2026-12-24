@@ -222,6 +222,10 @@ label property — labels are stored once, not per horizon.
    padding crosses the fold gap by at most 30 min ≪ 48 h; acceptable.
 4. Space weather features: as-of-available series only (estimated Kp, not
    definitive). Definitive series allowed for eval stratification only.
+   A value is available at the end of the period it describes plus Δ_avail
+   (rule 0): a Kp 3-hour block at its end, an hourly mean at the end of its
+   hour, a daily F10.7 at the end of its UTC day; features join on that time
+   (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
 5. Storm stratification: a fold/day is **storm** iff any 3-h Kp ≥ 5. Headline
    eval MUST include ≥1 storm fold.
 

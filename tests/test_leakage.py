@@ -1,5 +1,5 @@
 """Leakage audit for M2's feature matrix (docs/SPEC-labeling.md sec 6,
-ARCHITECTURE.md sec 6). Seven properties, each a real failure mode a subtler
+ARCHITECTURE.md sec 6). Nine properties, each a real failure mode a subtler
 bug could reintroduce silently:
 1. A source spot inside the Δ_avail=20min buffer is excluded from history features.
 2. A source spot just outside the buffer IS included (the boundary is exact, not approximate).
@@ -14,13 +14,19 @@ bug could reintroduce silently:
 7. No feature column's null-vs-not-null pattern is a perfect proxy for
    `open`, guarding against the same failure mode recurring under a
    different column name.
-Plus an eighth, specific to M2: space-weather features must be strictly
-trailing (as-of), never centered, independent of any CV gap consideration.
+8. Space-weather features use a value only from its period end plus
+   Δ_avail = 5 min (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md),
+   never a centered window, independent of any CV gap consideration (space
+   weather is exempt from the gap, SPEC sec 6 rule 1).
+9. Changing any space-weather value whose period ends after the prediction
+   time never changes a feature.
 """
+import random
 from datetime import datetime, timedelta, timezone
 
 import polars as pl
 
+from propagation.data.spaceweather import SPACEWEATHER_SCHEMA
 from propagation.eval.splits import blocked_cv_gap_hours, blocked_time_series_folds
 from propagation.features.history import add_history_features
 from propagation.features.matrix import FEATURE_COLUMNS, build_feature_matrix
@@ -153,3 +159,96 @@ def test_spaceweather_features_are_trailing_not_centered():
     out = add_spaceweather_features(labels, omni)
     # a trailing 27-day mean at this point sees none of the spike yet
     assert out["f107_smoothed_27d"][0] < 100.0
+
+
+def _hourly_omni(start, n_hours, kp_fn, f107_fn, speed_fn):
+    times = [start + timedelta(hours=i) for i in range(n_hours)]
+    rows = [(t, kp_fn(t), f107_fn(t), 1.0, speed_fn(t), -10.0) for t in times]
+    return pl.DataFrame(rows, schema=SPACEWEATHER_SCHEMA, orient="row")
+
+
+def test_spaceweather_value_is_used_from_period_end_plus_delay():
+    # Rows are stamped at the START of their period; each value is known at
+    # the period END + 5 min, inclusive, and not one minute earlier.
+    from propagation.features.spaceweather import add_spaceweather_features
+    start = datetime(2024, 2, 29, tzinfo=timezone.utc)
+    omni = _hourly_omni(
+        start, 72,  # 29 February through 2 March
+        kp_fn=lambda t: float(t.day * 10 + t.hour // 3),       # distinct per 3-hour block
+        f107_fn=lambda t: float(100 + t.day),                   # distinct per UTC day
+        speed_fn=lambda t: float(t.day * 100 + t.hour),         # distinct per hour
+    )
+
+    def at(*args):
+        labels = pl.DataFrame({"window_start": [datetime(*args, tzinfo=timezone.utc)]},
+                              schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+        return add_spaceweather_features(labels, omni).row(0, named=True)
+
+    # Hourly mean: the 2 March 11:00 row (mean of 11:00-12:00).
+    assert at(2024, 3, 2, 12, 4)["solar_wind_speed_now"] == 210.0
+    assert at(2024, 3, 2, 12, 5)["solar_wind_speed_now"] == 211.0
+    # Kp: the 2 March 00:00-03:00 block.
+    assert at(2024, 3, 2, 3, 4)["kp_now"] == 17.0   # 1 March 21:00-24:00
+    assert at(2024, 3, 2, 3, 5)["kp_now"] == 20.0
+    # F10.7: 1 March's value, measured during 1 March.
+    assert at(2024, 3, 2, 0, 4)["f107_daily"] == 129.0  # 29 February
+    assert at(2024, 3, 2, 0, 5)["f107_daily"] == 101.0
+
+
+_SW = [c for c in FEATURE_COLUMNS if c in {
+    "kp_now", "kp_lag3h", "kp_lag6h", "kp_lag12h", "kp_lag24h", "kp_lag48h",
+    "f107_daily", "f107_smoothed_27d", "bz_gsm_now", "solar_wind_speed_now", "dst_now",
+}]
+_KP_VALUES = [0.0, 1 / 3, 2 / 3, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+
+
+def _random_omni(rng, start, n_hours):
+    """OMNI-shaped rows stamped at the start of each hour: Kp constant per
+    3-hour block (aligned to UTC midnight), F10.7 constant per UTC day."""
+    kp_block, f107_day, rows = {}, {}, []
+    for i in range(n_hours):
+        t = start + timedelta(hours=i)
+        kp = kp_block.setdefault((t.date(), t.hour // 3), rng.choice(_KP_VALUES))
+        f107 = f107_day.setdefault(t.date(), rng.uniform(65, 250))
+        rows.append((t, kp, f107, rng.uniform(-20, 20), rng.uniform(250, 900), rng.uniform(-200, 30)))
+    return pl.DataFrame(rows, schema=SPACEWEATHER_SCHEMA, orient="row")
+
+
+def _mutate_after(omni, t_pred):
+    """Change every value whose period ends after `t_pred`. Period ends are
+    computed here with plain datetime arithmetic, not by the module under
+    test, so a wrong period definition there cannot make this agree."""
+    out = []
+    for r in omni.iter_rows(named=True):
+        t = r["time"]
+        if t.replace(hour=t.hour // 3 * 3) + timedelta(hours=3) > t_pred:
+            r["kp"] = 9.0 if r["kp"] != 9.0 else 0.0
+        if t.replace(hour=0) + timedelta(days=1) > t_pred:
+            r["f107"] = 999.0
+        if t + timedelta(hours=1) > t_pred:
+            for c in ("bz_gsm", "solar_wind_speed", "dst"):
+                r[c] = -r[c] + 1234.0
+        out.append(r)
+    return pl.DataFrame(out, schema=omni.schema)
+
+
+def test_future_spaceweather_values_never_change_a_feature():
+    assert len(_SW) == 11
+    rng = random.Random(23)
+    base_day = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for case in range(100):
+        start = base_day + timedelta(hours=rng.randrange(0, 300 * 24))
+        omni = _random_omni(rng, start, 40 * 24)
+        horizon = rng.choice([0, 1, 3, 6, 12, 24])
+        window_start = start + timedelta(days=30, minutes=15 * rng.randrange(0, 768))
+        t_pred = window_start - timedelta(hours=horizon)
+        labels = pl.DataFrame({
+            "window_start": [window_start], "tx_field": ["FN"], "rx_field": ["DM"], "band": ["20m"],
+            "open": [1], "n_spots": [3], "snr_ft8eq_p50": [10.0],
+        }, schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+        base = build_feature_matrix(labels, labels, omni, horizon_hours=horizon).select(_SW)
+        assert base.null_count().sum_horizontal().item() == 0, (case, base)
+        mutated = build_feature_matrix(
+            labels, labels, _mutate_after(omni, t_pred), horizon_hours=horizon
+        ).select(_SW)
+        assert base.equals(mutated), (case, window_start, horizon, base, mutated)

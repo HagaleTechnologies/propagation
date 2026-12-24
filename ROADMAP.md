@@ -31,6 +31,9 @@ solar-dependent — the hard case worth proving early).
 - **Accept:** GBT beats climatology AND P.533 on Brier/log-loss at h=0 on both
   bands across ≥3 held-out months. If it doesn't, stop and diagnose — do not
   proceed to serving.
+- **Status (PRO-23):** the acceptance numbers in ADR 0005 were measured
+  before PRO-23 fixed a space-weather look-ahead (ADR 0012). They are kept as
+  published and are pending a re-run.
 
 ## M3 — Scale out + minimum credible result
 
@@ -42,6 +45,9 @@ solar-dependent — the hard case worth proving early).
   maps model vs P.533).
 - **Accept:** the §6 "minimum credible result" holds; draft TAPR/DCC writeup
   outline exists.
+- **Status (PRO-23):** the numbers in ADR 0006 and `docs/storm-case-studies.md`
+  were measured before PRO-23 fixed a space-weather look-ahead (ADR 0012).
+  They are kept as published and are pending a re-run.
 
 ## M4 — Serving + cqdx integration
 

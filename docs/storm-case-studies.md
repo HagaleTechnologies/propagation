@@ -17,6 +17,12 @@ script); this doc is the committed summary.
 
 ## Headline: Brier score, h=0, band=20m
 
+> **Measured before the PRO-23 fix.** The GBT scores in this table were built
+> with space-weather features that read values before they were available
+> (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+> They are kept as first published and have not been re-run. Climatology and
+> P.533 do not read these features.
+
 | storm | period | climatology | P.533 | **GBT** | n |
 |---|---|---|---|---|---|
 | 2024-05-gannon | before | 0.0813 | 0.3986 | **0.0440** | 368,488 |

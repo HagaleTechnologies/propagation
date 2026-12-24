@@ -74,6 +74,9 @@ def test_serving_doc_states_history_bridge_threads_and_claims():
     bridge = _section(text, "## The space-weather bridge")
     assert "PRO-34" in bridge
     assert "filled_hours" in bridge
+    # PRO-23: the feature code reads the newest finished period (ADR 0012).
+    assert "0012" in bridge
+    assert "matches at most one" not in bridge
     running = _section(text, "## Running it")
     assert "OMP_NUM_THREADS" in running
     assert "PRO-26" in running

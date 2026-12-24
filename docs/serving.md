@@ -145,9 +145,11 @@ raises on an empty target frame).
 ## The space-weather bridge
 
 `fetch_swpc_live` uses finished periods only, so its newest row is 1 to 2
-hours behind `now`, while `add_spaceweather_features` matches at most one
-hour back. Without help, most "now" features are null for most of each live
-hour (PRO-34). The scorer bridges the gap without touching the feature code:
+hours behind `now`. Since PRO-23 the feature code reads each value from its
+period end plus 5 minutes
+(docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md), so
+the newest live rows feed the "now" features directly. The scorer still
+bridges the frame up to the anchor hour without touching the feature code:
 
 - rows stamped after `now` are dropped;
 - if the frame ends before the anchor hour (`valid_from` floored to the hour),
@@ -159,8 +161,13 @@ Interior nulls and gaps before an input's newest value are never filled. The
 number of hours filled per input is recorded as `filled_hours`; Kp is often
 filled for 3 or 4 hours because its 3-hour block ends late. When the frame
 already has a value at the anchor hour for every input the bridge changes
-nothing (the OMNI2 case). Delete the bridge if PRO-34 later changes the
-feature code's tolerance.
+nothing (the OMNI2 case). With current feeds the bridge changes no feature
+either: the rows it appends belong to periods that have not ended by
+`valid_from`, so ADR 0012's rule does not read them yet. When a feed's newest
+value is older than its feature tolerance, a bridged row carries that value
+forward within the freshness limits; that is a stale value, never a later
+one. `filled_hours` counts the hours the bridge wrote, whether or not a
+feature read them. Removing the bridge is tracked as PRO-34.
 
 ## Running it
 
