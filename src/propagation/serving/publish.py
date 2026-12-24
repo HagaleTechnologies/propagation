@@ -485,7 +485,7 @@ def _inputs_summary(document: object) -> dict[str, dict[str, Any]] | None:
         out[name] = {
             "age_s": _int_or_none(entry.get("age_s")),
             "limit_s": _int_or_none(entry.get("limit_s")),
-            "status": status if status in INPUT_STATUSES else None,
+            "status": status if isinstance(status, str) and status in INPUT_STATUSES else None,
         }
     return out
 

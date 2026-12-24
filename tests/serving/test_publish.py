@@ -441,6 +441,21 @@ def test_status_drops_feed_errors(tmp_path):
         assert status["last_attempt"]["inputs"][name] == expected
 
 
+def test_status_drops_an_unhashable_input_status(tmp_path):
+    doc = _surface("2026-01-20T12:00:00Z")
+    inputs = json.loads((EXAMPLES / "live-inputs.json").read_text(encoding="utf-8"))["inputs"]
+    inputs["spots"]["status"] = ["ok"]
+    inputs["kp"]["status"] = {"ok": True}
+    doc["inputs"] = inputs
+    out = publish(doc, DirectoryTarget(tmp_path), now=_t("2026-01-20T12:05:00Z"))
+    assert out.reason is Reason.PUBLISHED
+    status = _status(tmp_path)
+    _assert_closed_vocabulary(status)
+    assert status["last_attempt"]["inputs"]["spots"]["status"] is None
+    assert status["last_attempt"]["inputs"]["kp"]["status"] is None
+    assert status["last_success"]["surface_valid_from"] == "2026-01-20T12:00:00Z"
+
+
 def test_unreadable_status_is_replaced(tmp_path):
     target = DirectoryTarget(tmp_path)
     noon = _surface("2026-01-20T12:00:00Z")
