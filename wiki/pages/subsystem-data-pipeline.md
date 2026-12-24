@@ -49,8 +49,9 @@ ARCHITECTURE.md §3.1 for the full schema table.
 in the same hourly frame shape, so the feature code is shared. The live rules
 (finished periods only, active spacecraft only, provisional Kp and Dst) are in
 docs/DECISIONS/0008-live-spaceweather-frame.md. The live frame ends 1 to 2
-hours behind `as_of`, which the 1-hour feature tolerance does not bridge;
-that gap is tracked in PRO-34.
+hours behind `as_of`, past the 1-hour feature tolerance (PRO-34); the live
+scorer bridges that gap by carrying each fresh input forward to the anchor
+hour, see docs/serving.md and [[gotcha-live-scoring]].
 
 **Cross-source dedup**: key `(dx_call, de_call, band, mode, window)`;
 source priority `wsprnet > rbn > pskreporter > cqdx`. Applied before labeling

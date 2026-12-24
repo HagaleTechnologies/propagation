@@ -1,0 +1,216 @@
+# Live scoring (`serving/score.py`)
+
+`python -m propagation.serving.score` turns the last day of spots, a
+space-weather frame and a model bundle into one `prediction-surface.v1` file
+(PRO-29). It is the producer side of the contract; what a consumer needs to
+read the file is in docs/SPEC-contract-notes.md, including its
+`## Live surfaces` section. This page is for whoever runs the command.
+
+Scheduling (a 15-minute loop), publishing (object storage, HTTP, KV) and the
+live scoreboard are not built. The command writes one file and exits.
+
+## The command
+
+```console
+$ python -m propagation.serving.score --bundle DIR --spots-dir DIR \
+    --space-weather PATH|live --out PATH [--now TIME]
+```
+
+- `--bundle`: a model bundle directory, loaded with `ModelBundle.load`
+  (every file hash-checked). The surface's `model` block, `horizons_s` and
+  bands come from the bundle; a horizon the bundle has no model for is never
+  listed.
+- `--spots-dir`: a directory of hourly spot files named
+  `<source>-YYYY-MM-DDTHH.parquet` (the PSK Reporter collector writes
+  `pskreporter-…`).
+- `--space-weather`: a Parquet file in the OMNI2 frame shape
+  (`SPACEWEATHER_SCHEMA`: `time`, `kp`, `f107`, `bz_gsm`,
+  `solar_wind_speed`, `dst`), or `live` to call `fetch_swpc_live(now)`.
+- `--out`: the surface file. A name ending `.gz` is written gzipped. The
+  file is written to a temporary name in the same directory, then renamed,
+  so a reader never sees half a file.
+- `--now`: RFC 3339 with an offset, or `now`; the default is the system
+  clock. Same parser as `python -m propagation.contract validate --now`.
+
+The issue time is `now` truncated to whole seconds. `valid_from` is `now`
+floored to the quarter hour, `valid_until` is `valid_from` + 30 minutes and
+`generated_at` is `now`.
+
+Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | scored and written |
+| 2 | written but abstained (every `p_open_pct` null) |
+| 1 | failed, nothing written (`failed:` line on standard error) |
+| 64 | command-line usage error |
+
+Before writing, the command runs `propagation.contract.validate` on the
+finished document and writes nothing if it reports a problem
+(`failed: the surface breaks the contract (N problems)`, then up to 20
+problem lines). This also enforces the validator's cell and horizon-slot
+limits on live output.
+
+Sample output (a space-weather frame that lags like the live SWPC frame):
+
+```console
+$ python -m propagation.serving.score --bundle bundle/gbt-2026.01.19 --spots-dir spots \
+    --space-weather omni_lagged.parquet --now 2026-01-20T12:07:00Z --out lagged.json
+scored: lagged.json
+  model gbt version 2026.01.19, trained through 2026-01-18
+  valid 2026-01-20T12:00:00Z to 2026-01-20T12:30:00Z, generated 2026-01-20T12:07:00Z
+  128 cells x 2 horizons (horizons_s 0, 10800)
+  input            status   newest                      age     limit
+  spots            ok       2026-01-20T12:06:59Z    0:00:00   0:30:00  26 files, 48,533 rows
+  kp               ok       2026-01-20T08:00:00Z    4:07:00   6:00:00  filled 4 h
+  f107             ok       2026-01-20T11:00:00Z    1:07:00  48:00:00  filled 1 h
+  bz_gsm           ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
+  solar_wind_speed ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
+  dst              ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
+```
+
+An abstained run prints `abstained:` instead of `scored:` and ends with a
+line naming the input, for example `every p_open_pct is null: abstained on
+spots`.
+
+## What it reads
+
+- **Hourly spot files.** Only names matching
+  `<source>-YYYY-MM-DDTHH.parquet` whose hour lies from the hour of
+  `valid_from` − 24h30m to the hour of `now` are opened. A missing hour is
+  not an error. A file without the spot columns (`source`, `ts`, `band`,
+  `mode`, `dx_call`, `de_call`, `dx_grid`, `de_grid`) fails the run and is
+  named in the `failed:` line. The writer is trusted to have run hygiene;
+  cross-file duplicates are removed with `dedup_spots`.
+- **24h30m of history.** The live path needs spots from `valid_from` −
+  24h30m. Receiver uptime pads each spot 30 minutes before its window
+  (`features/uptime.py`), and `same_hour_yesterday_open` reads the label at
+  `valid_from` − 24h, whose negatives depend on spots up to 30 minutes
+  earlier. With only 24 hours read, that feature is null where evaluation
+  has 0.
+- **Bundle bands only.** Rows on bands the bundle has no model for are
+  dropped.
+- **Rows after `now` are dropped**, inside `score()` as well as in the
+  reader. A spot after the scoring time can create a monitor, and so a
+  negative label, for a window before it; one future monitor spot is enough
+  to add cells to the surface.
+
+Labels and features are built by the same functions training and evaluation
+use (`build_receiver_uptime`, `build_universe`, `build_labels`,
+`build_feature_matrix`), per band, with no second feature path. The horizon
+convention: the issue time is fixed at `valid_from` and the target window is
+`valid_from` + h. Time and solar features belong to the target window;
+history and space-weather features belong to the issue time. At h = 0 a live
+probability equals the evaluation path's to within 1e-6.
+
+## Which cells a surface lists
+
+A live surface lists every cell `(tx_field, rx_field, band)` on the bundle's
+bands that was in the activity-gated universe in any window from
+`valid_from` − 24 hours through the `valid_from` window, judged from spots up
+to the scoring time. The same cells are listed for every horizon, sorted by
+band order, then `tx_field`, then `rx_field`. This population differs from
+the one evaluation scored (docs/REVIEW-FINDINGS.md R2); the consumer-facing
+statement is in docs/SPEC-contract-notes.md `## Live surfaces`.
+
+## Freshness limits and abstention
+
+Each input's age is measured from its newest value to `now`. Limits:
+
+| Input | Limit (s) | Normal age live | Too old means |
+|---|---|---|---|
+| `spots` | 1,800 (30 min) | under 6 min after the PRO-26 timer flush; up to 60 min before it | abstain |
+| `kp` | 21,600 (6 h) | 1 to 4 h by hourly stamp (a 3-hour block is used once it has ended) | abstain |
+| `f107` | 172,800 (48 h) | 1 to 2 h by stamp (the day's reading fills all 24 hours) | abstain |
+| `bz_gsm` | 21,600 (6 h) | 1 to 2 h | abstain |
+| `solar_wind_speed` | 21,600 (6 h) | 1 to 2 h | abstain |
+| `dst` | 21,600 (6 h) | 1 to 2 h | abstain |
+
+An age equal to the limit is `ok`; one second more is `too_old`. Spots that
+are `too_old` or `missing` abstain. A space-weather input that is `too_old`
+abstains: the bridge below would otherwise carry a stale value forward as
+current. A space-weather input that is `missing` (no value in the frame at
+all, for example a dead SWPC feed) does not abstain: its features go to the
+model as null, which the model accepts, and the `inputs` block records them in
+`null_features`.
+
+Abstaining writes a valid file with the full cell list and `confidence`, every
+`p_open_pct` slot null, and `inputs.abstained_on` naming the inputs. The model
+is not run when abstaining or when there are no cells (`build_feature_matrix`
+raises on an empty target frame).
+
+## The space-weather bridge
+
+`fetch_swpc_live` uses finished periods only, so its newest row is 1 to 2
+hours behind `now`, while `add_spaceweather_features` matches at most one
+hour back. Without help, most "now" features are null for most of each live
+hour (PRO-34). The scorer bridges the gap without touching the feature code:
+
+- rows stamped after `now` are dropped;
+- if the frame ends before the anchor hour (`valid_from` floored to the hour),
+  null hourly rows are appended up to it;
+- for each input whose status is `ok`, rows after its newest value, up to and
+  including the anchor hour, are set to that value.
+
+Interior nulls and gaps before an input's newest value are never filled. The
+number of hours filled per input is recorded as `filled_hours`; Kp is often
+filled for 3 or 4 hours because its 3-hour block ends late. When the frame
+already has a value at the anchor hour for every input the bridge changes
+nothing (the OMNI2 case). Delete the bridge if PRO-34 later changes the
+feature code's tolerance.
+
+## Running it
+
+- **Threads.** Set `OMP_NUM_THREADS` to the container's CPU quota (the
+  `cpu.max` quota divided by its period). LightGBM otherwise starts one
+  thread per host core: on a 2-CPU quota of a 32-core host an uncapped
+  `GBTModel.fit` did not finish in 120 s. `tests/conftest.py` caps it for
+  pytest; production code never sets it.
+- **Memory** grows about 2 GB per million spots in the 24h30m window (the
+  PRO-29 benchmark below peaked at 2,281 MiB with 985,027 spots read).
+- **PRO-26 dependency.** Until the collector's timer flush ships, the PSK
+  Reporter collector flushes only when the UTC hour changes, so a run in the
+  second half of an hour sees spots up to 60 minutes old and abstains under
+  the 30-minute limit. The scorer is correct either way; it is only useful on
+  a schedule after PRO-26.
+
+## Benchmark
+
+`scripts/bench_score.py --work-dir DIR` builds a synthetic case (hourly spot
+files for 100 × 100 fields on 20m and 15m, an OMNI-shaped frame, a bundle
+whose six horizons share one fixed-size booster of 127 leaves), runs the
+command in a fresh process, validates the output and prints one record line
+with wall time and the child's peak RSS. Targets: under 300 s and under
+4,096 MiB.
+
+| Cells | Horizons | Spots | Trees per horizon | Wall (s) | Peak RSS (MiB) | CPU quota | OMP_NUM_THREADS | Load average |
+|---|---|---|---|---|---|---|---|---|
+| 20,000 | 6 | 1,063,419 | 2,000 | 90.3 | 2,281 | 6 | 6 | 12.8 to 25.7 |
+| 20,000 | 6 | 821,683 | 2,000 | 206.0 | 1,440 | 2 | 2 | 47.5 |
+
+The first row is the PRO-29 implementation run of this script, on
+2026-12-24: `OMP_NUM_THREADS=6 uv run python scripts/bench_score.py
+--work-dir "$(mktemp -d)"` in a container with `cpu.max` `600000 100000` on a
+32-core host (Python 3.12.3, polars 2.2.0, LightGBM 4.7.0). Building the
+inputs and the booster took 20.3 s; the timed child run printed
+`cells=20000 horizons=6 spots=1063419 trees=2000 wall_s=90.3
+peak_rss_mib=2281 exit=0 problems=0`. The Spots column counts generated
+spots; the scorer read 985,027 of them from 25 hourly files. The load
+average is the 1-minute value before and after the run.
+
+The second row is the plan-phase prototype run (a 2-CPU quota of a 32-core
+host with load average 47.5, same library versions). Stage split on the
+same inputs: bundle load 1.0 s, read 1.3 s, labels 6.1 s, features 32.0 s per
+horizon, predict 1.9 s per horizon. Features, not the model, set the cost,
+and cost is linear in cells: 40,000 cells will exceed 5 minutes on 2 CPUs.
+
+## What this does not claim
+
+Live output carries no quality claim. The evaluation scores in
+docs/DECISIONS/ describe the evaluation population, not live surfaces:
+
+- the live cell population differs (docs/REVIEW-FINDINGS.md R2);
+- live Kp and Dst are provisional, live Kp is hours old, and the bridge
+  carries the newest value up to the anchor hour, while training saw OMNI2's
+  definitive values (docs/DECISIONS/0008-live-spaceweather-frame.md);
+- `snr_db_ft8eq_p50` is not produced.

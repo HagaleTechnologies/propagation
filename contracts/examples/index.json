@@ -27,6 +27,14 @@
       "about": "unknown properties at top level, in model, in reference and in columns (one array column with n_cells elements, one non-array member); additive change within v1 passes"
     },
     {
+      "name": "live-inputs",
+      "file": "live-inputs.json",
+      "now": null,
+      "exit": 0,
+      "problems": [],
+      "about": "a scorer-shaped surface with the additive inputs block (PRO-29): per-input ages, limits, statuses and filled hours"
+    },
+    {
       "name": "abstaining",
       "file": "abstaining.json",
       "now": null,

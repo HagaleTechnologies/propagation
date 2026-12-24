@@ -31,6 +31,9 @@ deployed nowcast must score cells whose labeled-population membership is
 undefined at prediction time. This is an eval-vs-serving population shift.
 The contract's abstain/sparse semantics mitigate the product side; the paper
 needs an explicit deployment-population caveat in the limitations section.
+Serving (PRO-29, `serving/score.py`) scores the cells active in the trailing
+24 hours, and the resulting shift is stated in `SPEC-contract-notes.md` §
+Live surfaces.
 
 ## R3. Model exploits operator behavior — OPEN (framing constraint)
 

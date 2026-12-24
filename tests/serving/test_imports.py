@@ -1,0 +1,55 @@
+"""The scorer has no second feature path (PRO-29 AC14): AST checks."""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+SERVING = Path(__file__).resolve().parents[2] / "src" / "propagation" / "serving"
+FORBIDDEN = {
+    "add_time_features", "add_band_feature", "add_geometry_features", "add_solar_features",
+    "add_spaceweather_features", "add_history_features",
+}
+
+
+def _imports(path: Path) -> list[tuple[str, str]]:
+    """(module, name) for every import in the file."""
+    out = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom):
+            out += [(node.module or "", alias.name) for alias in node.names]
+        elif isinstance(node, ast.Import):
+            out += [(alias.name, "") for alias in node.names]
+    return out
+
+
+def _names(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    return names | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+
+
+def test_score_uses_only_the_shared_builders():
+    path = SERVING / "score.py"
+    imports = _imports(path)
+    imported = {name for _, name in imports}
+    assert not imported & FORBIDDEN
+    assert not FORBIDDEN & _names(path)
+    # Modules imported whole could reach the builders by attribute; none is.
+    assert not [m for m, name in imports if name == "" and m.startswith("propagation.features")]
+    feature_imports = {(m, n) for m, n in imports if m.startswith("propagation.features")}
+    assert feature_imports <= {
+        ("propagation.features.matrix", "build_feature_matrix"),
+        ("propagation.features.matrix", "FEATURE_COLUMNS"),
+        ("propagation.features.labels", "build_labels"),
+        ("propagation.features.universe", "build_universe"),
+        ("propagation.features.uptime", "build_receiver_uptime"),
+        ("propagation.features.history", "BAND_ORDER"),
+    }
+    used = _names(path)
+    for builder in ("build_feature_matrix", "build_labels", "build_universe", "build_receiver_uptime"):
+        assert builder in used, builder
+
+
+def test_package_init_does_not_import_score():
+    imports = _imports(SERVING / "__init__.py")
+    assert imports == []
