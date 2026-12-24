@@ -210,8 +210,10 @@ status, a `surface-*.json.gz` name or the schema id. No message text, path,
 host name or feed error string ever appears. The details go to the `failed:`
 lines in the log.
 
-A live attempt always rewrites the file, except a busy run (exit 75) and a
-run whose output directory cannot be created. Replays never write it. A
+A live attempt always rewrites the file, except a busy run (exit 75), a
+run whose output directory cannot be created, and a run that crashes with a
+traceback (a bug in scoring). So also watch the age of `last_attempt.at`: if
+it is older than one cycle, cycles are not finishing. Replays never write it. A
 missing or unreadable `status.json`, or one with another schema id, counts as
 absent, so `last_success` is `null` until the next publish.
 
@@ -296,6 +298,7 @@ them.
 | A replay | `replayed` | untouched | written as `replay/surface-*.json.gz` | 0, or 2 if abstained | Nothing. `status.json` is not written. |
 | The process dies between the copy and the pointer (power loss, kill) | none | still holds the previous surface | present and valid | none | Nothing. The next cycle publishes its own slot, moves the pointer and deletes any leftover temporary file. |
 | Another cycle holds the lock | none | untouched | untouched | 75 | Once: the previous cycle ran long. Every time: a cycle takes over 15 minutes or hangs, so check the log. The kernel drops the lock when its holder dies. Never delete `.publish.lock`. |
+| Scoring crashes with a traceback (a bug, not a bad input) | none | unchanged | not written | 1 | Read the traceback in the log. `status.json` is not rewritten, so `last_attempt.at` stops moving. |
 | The output directory cannot be created or written | none | unchanged | not written | 1 | Fix the path or its permissions. No `status.json` is written, so it still shows the previous attempt. |
 
 A surface that abstains (every `p_open_pct` null) is valid. It is handled like

@@ -315,7 +315,12 @@ def publish(
     holds this slot or a newer one, prune copies older than `keep_days`, and
     write `status.json` last. Replay: validate without the staleness check and
     write only `replay/surface-….json.gz`. Never raises for an OS error; a
-    failed write is the `write_error` outcome."""
+    failed write is the `write_error` outcome.
+
+    The read-compare-write steps are not atomic across processes: a caller
+    that can overlap with another publisher on the same target must hold
+    `lock(root)` around the call, as `python -m propagation.serving.cycle`
+    does."""
     if not replay and now is None:
         raise ValueError("a live publish needs now")
     if keep_days < 1:
