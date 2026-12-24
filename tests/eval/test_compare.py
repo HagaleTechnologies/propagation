@@ -12,13 +12,17 @@ import pytest
 
 from propagation.eval.compare import (
     COLUMNS,
+    DEFAULT_DRAWS,
+    DEFAULT_SEED,
     AdoptionRule,
     aligned_p_open,
     check_adoption_rule,
     combine_summaries,
     compare_models,
+    day_draw_counts,
     format_comparison,
     pair_predictions,
+    relative_change_interval,
     summarize_pairs,
     write_comparison,
 )
@@ -242,6 +246,39 @@ def test_report_for_30_days_and_10000_draws_takes_under_a_second():
     start = time.perf_counter()
     compare_models(summary, seed=1, n_draws=10_000)
     assert time.perf_counter() - start < 1.0
+
+
+def test_interval_keeps_draws_where_the_baseline_has_zero_loss():
+    """Codex P1 on PR #98. p533 erred on one day of 28, so about 36% of draws
+    give it zero loss. Dropping those draws conditioned the interval on
+    drawing that day, and the interval excluded zero."""
+    counts = day_draw_counts(28, DEFAULT_SEED, DEFAULT_DRAWS)
+    den = np.zeros(28)
+    den[5] = 1.0
+    assert ((counts @ den) == 0).mean() > 0.3
+    # The candidate lost something every day: those draws are unbounded, so
+    # the upper end is undefined (NaN), which fails the adoption rule.
+    point, lo, hi = relative_change_interval(np.full(28, 0.001), den, counts)
+    assert point == pytest.approx(-0.972)
+    assert math.isfinite(lo) and lo <= point
+    assert math.isnan(hi)
+    # Still undefined when the finite draws are huge (p533 nearly perfect).
+    den_tiny = den * 1e-15
+    assert math.isnan(relative_change_interval(np.ones(28), den_tiny, counts)[2])
+    # Neither model lost anything outside day 5: those draws show no change
+    # (0), so the interval reaches zero instead of a certain -50%.
+    num = np.zeros(28)
+    num[5] = 0.5
+    point, lo, hi = relative_change_interval(num, den, counts)
+    assert point == pytest.approx(-0.5)
+    assert lo == pytest.approx(-0.5) and hi == 0.0
+    # Without zero-loss draws the bounds are unchanged by the fix.
+    rng = np.random.default_rng(3)
+    num, den = rng.uniform(0.5, 1.5, 28), rng.uniform(0.5, 1.5, 28)
+    rel = (counts @ num) / (counts @ den) - 1.0
+    alpha = (1.0 - 0.95) / 2.0
+    expected = tuple(float(x) for x in np.percentile(rel, [100 * alpha, 100 * (1 - alpha)]))
+    assert relative_change_interval(num, den, counts)[1:] == expected
 
 
 # --- Phase 4: adoption rule, printed block, files ----------------------------

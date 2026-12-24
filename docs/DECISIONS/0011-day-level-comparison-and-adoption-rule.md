@@ -37,7 +37,7 @@ new files. `headline_table.csv` and every published number stay as they are.
 | Brier | Weighted mean of `(p - open)^2` over shared rows. |
 | Log loss* | Weighted mean of `-(open*ln p + (1-open)*ln(1-p))` with `p` clipped to **[0.005, 0.995]**. Used only here. The headline keeps `metrics.log_loss_score` with its 1e-12 clip. |
 | Relative change | `sum(candidate loss) / sum(baseline loss) - 1` over the rows in scope. Negative means the candidate (gbt) is better. |
-| 95% interval | Percentile bootstrap (2.5th and 97.5th, numpy's default linear method) over UTC days. 10,000 draws, `numpy.random.default_rng(seed)`, default seed **20240510**. Both models' rows for a day always move together. |
+| 95% interval | Percentile bootstrap (2.5th and 97.5th, numpy's default linear method) over UTC days. 10,000 draws, `numpy.random.default_rng(seed)`, default seed **20240510**. Both models' rows for a day always move together. Every draw counts: a draw whose days give the baseline zero loss is +inf when the candidate lost anything and 0 when neither did. A bound that falls among the +inf draws is undefined (empty cell, `null`), so it fails adoption condition 3. |
 | Day | The UTC day of `window_start`, the forecast target window. The same for every horizon. |
 | PR-AUC | `metrics.pr_auc_score` (average precision) with the same row weights. Point estimate per band and horizon, no interval. Empty when the slice has no open or no closed shared row. |
 | Eligible | At least **5,000** shared pairs, **250** with `open = 1` and **250** with `open = 0` (raw row counts, not weighted sums). |

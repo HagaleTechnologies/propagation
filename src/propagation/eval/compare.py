@@ -297,7 +297,12 @@ def relative_change_interval(
     level: float = INTERVAL,
 ) -> tuple[float, float, float]:
     """(point, ci_low, ci_high) of sum(num)/sum(den) - 1 with a percentile
-    bootstrap over days. Three NaNs when there are no days or sum(den) is 0."""
+    bootstrap over days. Three NaNs when there are no days or sum(den) is 0.
+
+    Every draw counts. A draw whose days give the baseline zero loss is +inf
+    when the candidate lost anything and 0 when neither did; dropping it
+    would condition the interval on drawing a day the baseline erred on. A
+    bound that falls among the +inf draws is NaN (undefined)."""
     num = np.asarray(num_by_day, dtype=np.float64)
     den = np.asarray(den_by_day, dtype=np.float64)
     nan3 = (math.nan, math.nan, math.nan)
@@ -308,12 +313,20 @@ def relative_change_interval(
     den_d = counts @ den
     with np.errstate(divide="ignore", invalid="ignore"):
         rel = num_d / den_d - 1.0
-    rel = rel[np.isfinite(rel)]
-    if rel.size == 0:
+    rel[(den_d == 0) & (num_d == 0)] = 0.0
+    finite = np.isfinite(rel)
+    if not finite.any():
         return (point, math.nan, math.nan)
+    # +inf draws sort last. The same percentile over a 0/1 mask of them is
+    # above 0 exactly when a bound interpolates into that block (decided by
+    # rank, not by value); stand in for +inf with the largest finite draw so
+    # the other bounds stay exact.
     alpha = (1.0 - level) / 2.0
-    lo, hi = np.percentile(rel, [100.0 * alpha, 100.0 * (1.0 - alpha)])
-    return (point, float(lo), float(hi))
+    q = [100.0 * alpha, 100.0 * (1.0 - alpha)]
+    filled = np.where(finite, rel, rel[finite].max())
+    bounds = np.percentile(filled, q)
+    unbounded = np.percentile((~finite).astype(np.float64), q) > 0
+    return (point, *(math.nan if u else float(b) for b, u in zip(bounds, unbounded)))
 
 
 # ---------------------------------------------------------------------------
