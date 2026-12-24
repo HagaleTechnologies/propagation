@@ -7,9 +7,11 @@ maintainer: agent
 sources:
   - ARCHITECTURE.md
   - docs/DECISIONS/0008-live-spaceweather-frame.md
+  - docs/DECISIONS/0010-pskreporter-live-collector-flush.md
   - src/propagation/data/spaceweather.py
+  - src/propagation/data/pskreporter.py
 verified:
-  commit: ee826c7
+  commit: c53a619
   date: 2026-12-23
 links:
   - overview
@@ -40,7 +42,9 @@ ARCHITECTURE.md §3.1 for the full schema table.
 **Extractors** (one Python module per source, `src/propagation/data/`):
 - `extract-wsprnet` — WSPRnet monthly CSV.gz archives (public, 2008–present)
 - `extract-rbn` — RBN daily CSV zip archives (public, 2009–present)
-- `extract-pskreporter` — live MQTT subscriber, accumulates going forward
+- `extract-pskreporter` — live MQTT subscriber, accumulates going forward;
+  writes each UTC hour's file on a 2-minute timer by atomic replace (reader
+  rules in docs/DECISIONS/0010-pskreporter-live-collector-flush.md)
 - `extract-cqdx` (**optional, private**) — cqdx R2 archive via S3-compatible API
 
 **Space weather sources**: training reads NASA's OMNI2 archive

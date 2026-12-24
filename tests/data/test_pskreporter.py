@@ -1,10 +1,19 @@
 import datetime as dt
+import errno
+import json
+import logging
+import os
+import threading
+from pathlib import Path
 
 import polars as pl
+import pytest
 
+from propagation.data import pskreporter as pskr_module
 from propagation.data.pskreporter import (
     FlushResult,
     PSKReporterAccumulator,
+    _temp_path_for,
     parse_pskreporter_payload,
     pskr_topic,
     write_hourly_parquet,
@@ -118,6 +127,42 @@ def test_write_hourly_parquet_first_flush_nonempty_second_flush_all_rejected(tmp
     assert pl.read_parquet(out_path).height == 1
 
 
+UTC = dt.timezone.utc
+
+
+def _at(hour: int, minute: int = 0, second: int = 0) -> dt.datetime:
+    return dt.datetime(2026, 12, 22, hour, minute, second, tzinfo=UTC)
+
+
+class _FakeClock:
+    """The one injected clock (D2): tests move `now` by hand."""
+
+    def __init__(self, now: dt.datetime):
+        self.now = now
+
+    def __call__(self) -> dt.datetime:
+        return self.now
+
+
+def _spot(when: dt.datetime, i: int) -> dict:
+    """A REAL_PAYLOAD variant stamped at `when`, distinct per `i` and valid
+    under the hygiene callsign rule (W0AW, W1AW, ... W99999AW)."""
+    t_tx = int(when.timestamp())
+    return dict(REAL_PAYLOAD, t_tx=t_tx, t=t_tx + 15, sq=i, sc=f"W{i}AW")
+
+
+class _RecordingFlush:
+    """Fake on_flush: records (hour, payloads) and writes nothing."""
+
+    def __init__(self):
+        self.calls: list[tuple[dt.datetime, list[dict]]] = []
+
+    def __call__(self, buffer, hour, out_path):
+        self.calls.append((hour, list(buffer)))
+        n = len(buffer)
+        return FlushResult(hour=hour, path=out_path, n_received=n, n_parsed=n, n_qualifying=n)
+
+
 class _FakeMqttClient:
     """Stands in for paho.mqtt.client.Client -- no network, records what the
     accumulator would have done to a real client."""
@@ -127,9 +172,35 @@ class _FakeMqttClient:
         self.on_message = None
         self.on_disconnect = None
         self.subscriptions: list[str] = []
+        self.calls: list[str] = []
 
     def subscribe(self, topic):
         self.subscriptions.append(topic)
+
+    def connect_async(self, host, port):
+        self.calls.append("connect_async")
+
+    def loop_start(self):
+        self.calls.append("loop_start")
+
+    def disconnect(self):
+        self.calls.append("disconnect")
+
+    def loop_stop(self):
+        self.calls.append("loop_stop")
+
+
+class _Msg:
+    def __init__(self, payload: bytes):
+        self.payload = payload
+
+
+def _acc(tmp_path, clock, **kwargs) -> PSKReporterAccumulator:
+    return PSKReporterAccumulator(out_dir=tmp_path, client_factory=_FakeMqttClient, clock=clock, **kwargs)
+
+
+def _hour_file(tmp_path, hour: dt.datetime) -> Path:
+    return tmp_path / f"pskreporter-{hour:%Y-%m-%dT%H}.parquet"
 
 
 def test_accumulator_subscribes_on_every_connect_including_reconnect():
@@ -141,31 +212,353 @@ def test_accumulator_subscribes_on_every_connect_including_reconnect():
     assert fake.subscriptions == ["pskr/filter/v2/20m/#", "pskr/filter/v2/20m/#"]
 
 
-def test_accumulator_flushes_on_hour_boundary(tmp_path):
-    flushed: list[FlushResult] = []
+def test_hour_change_alone_never_flushes(tmp_path):
+    """AC4: a spot from a new hour opens a second buffer; it never writes."""
+    record = _RecordingFlush()
+    acc = _acc(tmp_path, _FakeClock(_at(20, 0, 30)), on_flush=record)
 
-    def fake_flush(buffer, hour, out_path):
-        result = FlushResult(hour=hour, path=out_path, n_received=len(buffer), n_parsed=len(buffer), n_qualifying=len(buffer))
-        flushed.append(result)
-        return result
+    assert acc.ingest(_spot(_at(19, 59, 0), 1))
+    assert acc.ingest(_spot(_at(19, 59, 15), 2))
+    assert acc.ingest(_spot(_at(20, 0, 0), 3))
+    assert record.calls == []  # an hour change alone writes nothing
 
-    acc = PSKReporterAccumulator(out_dir=tmp_path, client_factory=_FakeMqttClient, on_flush=fake_flush)
-
-    hour0 = dict(REAL_PAYLOAD, t_tx=1662404400)  # 2022-09-05 19:00:00 UTC
-    hour1 = dict(REAL_PAYLOAD, t_tx=1662408000)  # 2022-09-05 20:00:00 UTC
-
-    acc.ingest(hour0)
-    acc.ingest(hour0)
-    assert flushed == []  # still buffering hour 19
-    acc.ingest(hour1)  # crossing into hour 20 flushes hour 19's buffer
-    assert len(flushed) == 1
-    assert flushed[0].n_received == 2
-
-    acc.flush()  # explicit flush (e.g. shutdown) drains what's left
-    assert len(flushed) == 2
-    assert flushed[1].n_received == 1
+    results = acc.flush()  # explicit flush (e.g. shutdown) drains every hour, oldest first
+    assert [r.hour for r in results] == [_at(19), _at(20)]
+    assert [(hour, len(batch)) for hour, batch in record.calls] == [(_at(19), 2), (_at(20), 1)]
+    assert acc.buffered_count() == 0
 
 
 def test_accumulator_flush_on_empty_buffer_is_noop(tmp_path):
     acc = PSKReporterAccumulator(out_dir=tmp_path, client_factory=_FakeMqttClient)
-    assert acc.flush() is None
+    assert acc.flush() == []
+
+
+def test_spots_reach_disk_on_the_timer(tmp_path):
+    """AC1 (ticket scenario 1): spots at 14:01 are on disk once the 2-minute
+    timer is due, without waiting for the hour to change."""
+    clock = _FakeClock(_at(14, 1))
+    acc = _acc(tmp_path, clock, flush_interval_s=120)
+    for i in range(5):
+        assert acc.ingest(_spot(_at(14, 1), i))
+    out_path = _hour_file(tmp_path, _at(14))
+
+    clock.now = _at(14, 2, 30)
+    assert acc.flush_if_due() == []
+    assert not out_path.exists()
+
+    clock.now = _at(14, 4)
+    results = acc.flush_if_due()
+    assert len(results) == 1
+    spots = pl.read_parquet(out_path)
+    assert spots.height == 5
+    assert sorted(spots["dx_call"].to_list()) == sorted(f"W{i}AW" for i in range(5))
+    assert acc.buffered_count() == 0
+
+
+def test_run_forever_flushes_on_timer_and_stops_cleanly(tmp_path):
+    """AC2: the running loop writes on the timer, not only at stop."""
+    clock = _FakeClock(_at(14, 1))
+    out_path = _hour_file(tmp_path, _at(14))
+    seen: list[tuple[dt.datetime, bool]] = []
+    holder: dict[str, PSKReporterAccumulator] = {}
+
+    def fake_sleep(seconds):
+        clock.now = clock.now + dt.timedelta(seconds=seconds)
+        seen.append((clock.now, out_path.exists()))
+        if clock.now >= _at(14, 5):
+            holder["acc"].request_stop()
+
+    fake = _FakeMqttClient()
+    acc = PSKReporterAccumulator(
+        out_dir=tmp_path, client_factory=lambda: fake, clock=clock, sleep=fake_sleep, flush_interval_s=120
+    )
+    holder["acc"] = acc
+    for i in range(3):
+        acc.ingest(_spot(_at(14, 1), i))
+
+    assert acc.run_forever() == 0
+
+    first_seen = next(when for when, exists in seen if exists)
+    assert _at(14, 3, 0) < first_seen <= _at(14, 3, 1)
+    assert fake.calls[:2] == ["connect_async", "loop_start"]
+    assert fake.calls[-2:] == ["disconnect", "loop_stop"]
+    assert pl.read_parquet(out_path).height == 3
+    assert acc.buffered_count() == 0
+
+
+def test_late_messages_do_not_cause_flush_storm(tmp_path):
+    """AC3 (ticket scenario 2): interleaved 13:59/14:00 messages never write
+    on ingest; one due flush writes each hour's file exactly once."""
+    writes: list[Path] = []
+
+    def counting_write(buffer, hour, out_path):
+        writes.append(out_path)
+        return write_hourly_parquet(buffer, hour, out_path)
+
+    clock = _FakeClock(_at(14, 0, 30))
+    acc = _acc(tmp_path, clock, on_flush=counting_write, flush_interval_s=120)
+    for i in range(1000):
+        when = _at(13, 59, 30) if i % 2 == 0 else _at(14, 0, 0)
+        assert acc.ingest(_spot(when, i))
+    assert writes == []
+
+    clock.now = _at(14, 2, 30)
+    results = acc.flush_if_due()
+    assert len(results) == 2
+    assert len(writes) == 2
+    assert sorted(p.name for p in writes) == [
+        "pskreporter-2026-12-22T13.parquet",
+        "pskreporter-2026-12-22T14.parquet",
+    ]
+    for hour in (13, 14):
+        spots = pl.read_parquet(_hour_file(tmp_path, _at(hour)))
+        assert spots.height == 500
+        assert set(spots["ts"].dt.hour().to_list()) == {hour}
+
+
+def test_failed_write_keeps_old_file_and_buffer(tmp_path, monkeypatch):
+    """AC7 (ticket scenario 4): a write that fails partway leaves the old file
+    readable and the new spots buffered for the next try."""
+    out_path = _hour_file(tmp_path, _at(14))
+    write_hourly_parquet([_spot(_at(14, 0, 15), i) for i in range(100)], _at(14), out_path)
+    assert pl.read_parquet(out_path).height == 100
+    original_bytes = out_path.read_bytes()
+
+    acc = _acc(tmp_path, _FakeClock(_at(14, 1)))
+    for i in range(100, 150):
+        assert acc.ingest(_spot(_at(14, 0, 45), i))
+
+    def partial_write(self, file, *args, **kwargs):
+        with open(file, "wb") as fh:
+            fh.write(b"PAR1 half-written")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", partial_write)
+    assert acc.flush() == []
+    assert pl.read_parquet(out_path).height == 100
+    assert out_path.read_bytes() == original_bytes
+    assert acc.buffered_count() == 50
+    assert acc.failed_flushes == 1
+    assert sorted(os.listdir(tmp_path)) == [out_path.name]
+
+    monkeypatch.undo()
+    results = acc.flush()
+    assert len(results) == 1
+    assert pl.read_parquet(out_path).height == 150
+    assert acc.buffered_count() == 0
+
+
+def test_unreadable_existing_file_is_not_overwritten(tmp_path):
+    """AC8: the write path never replaces a file it cannot read."""
+    out_path = _hour_file(tmp_path, _at(14))
+    out_path.write_bytes(b"PAR1 truncated garbage")
+    with pytest.raises(Exception):
+        write_hourly_parquet([_spot(_at(14, 0, 15), 1)], _at(14), out_path)
+    assert out_path.read_bytes() == b"PAR1 truncated garbage"
+    assert sorted(os.listdir(tmp_path)) == [out_path.name]
+
+
+def test_temp_name_is_invisible_to_readers(tmp_path):
+    """AC8: the temporary file sits next to the hourly file and never matches
+    the readers' globs (scripts/eval_m3.py globs pskreporter-*.parquet)."""
+    out_path = _hour_file(tmp_path, _at(14))
+    tmp = _temp_path_for(out_path)
+    assert tmp.parent == out_path.parent
+    assert tmp.name.startswith(".pskreporter-2026-12-22T14.")
+    assert tmp.name.endswith(".tmp")
+    tmp.write_bytes(b"partial")
+    assert list(tmp_path.glob("pskreporter-*.parquet")) == []
+    assert list(tmp_path.glob("*.parquet")) == []
+
+
+def test_hourly_file_keeps_default_permissions(tmp_path):
+    """AC8: the atomic replace does not leave the hourly file with a
+    mkstemp-style 0o600 mode."""
+    reference = tmp_path / "reference"
+    with open(reference, "wb"):
+        pass
+    out_path = _hour_file(tmp_path, _at(14))
+    write_hourly_parquet([_spot(_at(14, 0, 15), 1)], _at(14), out_path)
+    assert (out_path.stat().st_mode & 0o777) == (reference.stat().st_mode & 0o777)
+
+
+def _no_time_payload(value=..., t=...):
+    payload = dict(_spot(_at(14), 1))
+    del payload["t_tx"]
+    del payload["t"]
+    if value is not ...:
+        payload["t_tx"] = value
+    if t is not ...:
+        payload["t"] = t
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [
+        (_no_time_payload(), "no_time"),
+        (_no_time_payload(None, None), "no_time"),
+        (_no_time_payload("abc"), "no_time"),
+        (_no_time_payload(float("nan")), "no_time"),
+        (_no_time_payload(float("inf")), "no_time"),
+        (_no_time_payload(1e30), "no_time"),
+        (_no_time_payload(10**20), "no_time"),
+        (_no_time_payload(-(10**20)), "no_time"),
+        (_no_time_payload(True), "no_time"),
+        ([REAL_PAYLOAD], "malformed"),
+        (None, "malformed"),
+        (1662407697, "malformed"),
+        ("a string", "malformed"),
+        (_spot(_at(14, 10, 1), 1), "too_far_ahead"),
+        (_spot(_at(11, 59, 59), 1), "too_late"),
+    ],
+    ids=[
+        "no-t_tx-no-t", "both-null", "abc", "nan", "inf", "1e30", "1e20", "minus-1e20", "bool",
+        "list", "none", "number", "string", "too-far-ahead", "too-late",
+    ],
+)
+def test_ingest_drops_and_counts(tmp_path, payload, reason):
+    """AC9: unusable or out-of-window messages are dropped and counted."""
+    acc = _acc(tmp_path, _FakeClock(_at(14)))
+    assert acc.ingest(payload) is False
+    assert acc.buffered_count() == 0
+    assert acc.dropped[reason] == 1
+    assert sum(acc.dropped.values()) == 1
+
+
+@pytest.mark.parametrize(
+    ("payload", "hour"),
+    [
+        (_spot(_at(14, 10, 0), 1), _at(14)),  # exactly 10 min ahead: kept
+        (_spot(_at(12, 0, 0), 1), _at(12)),  # exactly 2 h behind: kept
+        (_no_time_payload(t=int(_at(13, 30).timestamp())), _at(13)),  # no t_tx: uses t
+        (_no_time_payload(None, int(_at(13, 30).timestamp())), _at(13)),  # t_tx null: uses t
+    ],
+    ids=["ahead-edge", "behind-edge", "t-fallback", "t_tx-null-fallback"],
+)
+def test_ingest_window_edges_and_t_fallback(tmp_path, payload, hour):
+    """AC9: the window edges are kept, and `t` stands in for a missing t_tx."""
+    acc = _acc(tmp_path, _FakeClock(_at(14)))
+    assert acc.ingest(payload) is True
+    assert acc.buffered_by_hour() == {hour: 1}
+    assert sum(acc.dropped.values()) == 0
+
+
+def test_on_message_never_raises(tmp_path, monkeypatch):
+    """AC10: nothing escapes paho's callback thread."""
+    acc = _acc(tmp_path, _FakeClock(_at(14)))
+    acc._on_message(None, None, _Msg(b"not json"))
+    acc._on_message(None, None, _Msg(b'{"t_tx": "\x80\x81"}'))
+    acc._on_message(None, None, _Msg(json.dumps([REAL_PAYLOAD]).encode()))
+    acc._on_message(None, None, _Msg(b"[" * 100_000))
+    assert acc.dropped["malformed"] == 4
+
+    acc._on_message(None, None, _Msg(b'{"t_tx": Infinity}'))
+    assert acc.dropped["no_time"] == 1
+
+    def boom(payload):
+        raise RuntimeError("ingest blew up")
+
+    monkeypatch.setattr(acc, "ingest", boom)
+    acc._on_message(None, None, _Msg(json.dumps(_spot(_at(14), 1)).encode()))
+    assert acc.dropped["ingest_error"] == 1
+    assert acc.buffered_count() == 0
+
+
+@pytest.mark.parametrize(
+    "poison",
+    [
+        {"sc": 123}, {"md": 7}, {"f": float("inf")}, {"rc": ["K1ABC"]}, {"sl": 123}, {"b": ["15m"]},
+        {"f": 10**40}, {"f": 10**30}, {"f": True}, {"rp": 10**6},
+        # JSON allows a lone-surrogate escape; json.loads returns it as a str
+        # that Parquet cannot encode.
+        {"md": "FT8\ud800"}, {"sl": "JO93fn42\ud800"}, {"rl": "HM68jp36\udc00"},
+    ],
+    ids=[
+        "sc-int", "md-int", "f-inf", "rc-list", "sl-int", "b-list", "f-1e40", "f-1e30", "f-bool", "rp-1e6",
+        "md-surrogate", "sl-surrogate", "rl-surrogate",
+    ],
+)
+def test_poison_payload_cannot_block_an_hour(tmp_path, poison):
+    """AC11: one payload with the wrong types or unencodable text is skipped, not raised."""
+    bad = dict(REAL_PAYLOAD, **poison)
+    assert parse_pskreporter_payload(bad) is None
+    out_path = tmp_path / "pskreporter-2022-09-05T20.parquet"
+    result = write_hourly_parquet([REAL_PAYLOAD, bad], hour=dt.datetime(2022, 9, 5, 20, tzinfo=UTC), out_path=out_path)
+    assert (result.n_received, result.n_parsed, result.n_qualifying) == (2, 1, 1)
+    assert pl.read_parquet(out_path).height == 1
+
+
+def test_buffer_cap_drops_oldest_and_logs(tmp_path, caplog):
+    """AC12: over the cap the oldest spots go first, and the drop is logged."""
+
+    def always_fail(buffer, hour, out_path):
+        raise OSError(errno.EIO, "disk on fire")
+
+    acc = _acc(tmp_path, _FakeClock(_at(14, 1, 30)), on_flush=always_fail, max_buffered_spots=10)
+    ingested = [_spot(_at(13, 59), i) for i in range(6)] + [_spot(_at(14, 1), i) for i in range(6, 12)]
+    for payload in ingested:
+        assert acc.ingest(payload)
+
+    def buffered_in_order():
+        return [p for hour in sorted(acc._buffers) for p in acc._buffers[hour]]
+
+    assert acc.buffered_count() == 10
+    assert acc.buffered_by_hour() == {_at(13): 4, _at(14): 6}
+    assert acc.dropped["buffer_cap"] == 2
+    assert buffered_in_order() == ingested[2:]
+
+    with caplog.at_level(logging.INFO, logger="propagation.data.pskreporter"):
+        assert acc.flush() == []
+    assert acc.failed_flushes == 2
+    assert acc.buffered_count() == 10
+    assert buffered_in_order() == ingested[2:]
+    assert "buffer cap of 10 spots reached: dropped the 2 oldest spots" in caplog.text
+
+
+def test_concurrent_ingest_and_flush_lose_and_duplicate_nothing(tmp_path):
+    """AC13: paho's thread appends while the main thread flushes."""
+    record = _RecordingFlush()
+    acc = _acc(tmp_path, _FakeClock(_at(14, 0, 30)), on_flush=record)
+    n = 20_000
+    messages = [
+        _Msg(json.dumps(_spot(_at(13, 59, 50) if i % 3 == 0 else _at(14, 0, 10), i)).encode())
+        for i in range(n)
+    ]
+
+    def producer():
+        for msg in messages:
+            acc._on_message(None, None, msg)
+
+    thread = threading.Thread(target=producer)
+    thread.start()
+    while thread.is_alive():
+        acc.flush()
+    thread.join()
+    acc.flush()
+
+    seen = [p["sq"] for _, batch in record.calls for p in batch]
+    assert sorted(seen) == list(range(n))
+    assert acc.buffered_count() == 0
+    assert sum(acc.dropped.values()) == 0
+
+
+def test_backward_clock_step_counts_as_due(tmp_path):
+    """AC14: an NTP step backwards must not stall flushing."""
+    record = _RecordingFlush()
+    clock = _FakeClock(_at(14, 1))
+    acc = _acc(tmp_path, clock, on_flush=record, flush_interval_s=120)
+    assert acc.ingest(_spot(_at(14, 0, 30), 1))
+    clock.now = _at(13, 30)
+    results = acc.flush_if_due()
+    assert len(results) == 1
+    assert acc.buffered_count() == 0
+
+
+def test_flush_log_names_the_file(tmp_path, caplog):
+    """The INFO line per written hour is what an operator tails."""
+    acc = _acc(tmp_path, _FakeClock(_at(14, 1)))
+    acc.ingest(_spot(_at(14, 0, 30), 1))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        acc.flush()
+    assert "wrote pskreporter-2026-12-22T14.parquet: 1 buffered payloads, 1 rows in file" in caplog.text
