@@ -140,6 +140,13 @@ optional:
 
 - `extract-wsprnet`: downloads WSPRnet monthly CSV.gz archives (public, back to
   2008 — ~two solar cycles), converts. **The deep-history backbone.**
+- `wspr_live` (live WSPR, `python -m propagation.data.wspr_live`): the
+  WSPRnet archive lags months, so the live scorer gets WSPR spots from
+  wspr.live's read-only query interface instead. Run from cron, it merges
+  them into hourly `wsprnet-YYYY-MM-DDTHH.parquet` files. Rows are mapped
+  exactly as the archive parser maps them. It is not a training source.
+  wspr.live's terms forbid commercial use; see docs/wspr-live.md and
+  docs/DECISIONS/0011-wspr-live-fetcher.md.
 - `extract-rbn`: RBN daily CSV zip archives (public, back to 2009). CW/RTTY
   skimmer spots with SNR + WPM.
 - `extract-pskreporter`: live MQTT subscriber writing hourly Parquet. For an
@@ -309,8 +316,9 @@ propagation/
 ├── baselines/
 │   └── p533/                     # vendored ITURHFProp source + build script + CLI wrapper
 ├── src/propagation/
-│   ├── data/                     # extractors: wsprnet.py, rbn.py, pskreporter.py,
-│   │   │                         #   cqdx_r2.py (optional), spaceweather.py, base.py (interface)
+│   ├── data/                     # extractors: wsprnet.py, wspr_live.py (live WSPR),
+│   │   │                         #   rbn.py, pskreporter.py, cqdx_r2.py (optional),
+│   │   │                         #   spaceweather.py, base.py (interface)
 │   │   └── lake.py               # partitioning, DuckDB view registry
 │   ├── features/                 # geometry.py, solar.py, spaceweather.py,
 │   │                             #   history.py, labels.py (incl. uptime/negatives)
