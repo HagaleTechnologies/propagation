@@ -250,9 +250,11 @@ M2's own bar (beats both M-0 and M-1) is unaffected.
 
 ## 7. Serving & the cqdx contract (the public boundary)
 
-**Status (PRO-29):** `serving/score.py` exists and writes one surface per
-run (see `docs/serving.md`); scheduling, publishing and the scoreboard are
-not built.
+**Status (PRO-29, PRO-30):** `serving/score.py` writes one surface per run
+(see `docs/serving.md`), and `serving/cycle.py` scores, validates and
+publishes it to a directory each time a scheduler runs it (see
+`docs/publishing.md`); uploading, a public address, alerts and the scoreboard
+are not built.
 
 **Decision: batch, not real-time inference.** A scheduled job (every 15 min)
 scores all path-cells × bands × horizons — it's a few hundred thousand rows

@@ -29,10 +29,14 @@ abstention as "no data", never as 0%.
 means "not scored", not "closed" — consumers needing a dense map fall back to
 their own default (e.g. climatology or P.533) for missing cells.
 
-**Delivery.** The publisher writes one document per generation cycle (every
-15 min) to object storage / HTTP at a stable URL plus a timestamped URL.
-Consumers poll the stable URL and check `generated_at`/`valid_until`. Gzip on
-the wire is assumed (serve with `Content-Encoding: gzip`).
+**Delivery.** The publisher (`python -m propagation.serving.cycle`,
+docs/publishing.md) writes one document per 15-minute cycle as
+`surface-YYYYMMDDTHHMMSSZ.json.gz`, named by `valid_from` and never changed
+once written, then points the stable name `latest.json.gz` at it;
+`status.json` beside them says what the last attempt did. Consumers poll
+`latest.json.gz` and check `generated_at`/`valid_until`. Gzip on the wire is
+assumed (serve with `Content-Encoding: gzip`). Where the directory is served
+from is a deployment choice.
 
 ## Versioning & evolution
 

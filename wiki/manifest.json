@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T10:42:47Z",
-  "head_commit": "baff3a9",
+  "generated_at": "2026-12-24T10:53:30Z",
+  "head_commit": "825cdcd",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -307,6 +307,28 @@
       "visibility": "private"
     },
     {
+      "hash": "sha256:cc5bf9367b0b11024584ef4c0093107fde5ebde02f17572a162c6f53e635dd99",
+      "id": "gotcha-publishing",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface",
+        "gotcha-live-scoring"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-publishing.md",
+      "sources": [
+        "src/propagation/serving/publish.py",
+        "src/propagation/serving/cycle.py",
+        "docs/publishing.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when publishing prediction surfaces to the stable latest.json.gz path?",
+      "verified_commit": "825cdcd",
+      "verified_date": "2026-12-24",
+      "visibility": "private"
+    },
+    {
       "hash": "sha256:59a38cde6f0df236fd0f0fb3622567c58ef4c3f8a2831cf73c10556ef8a20e1f",
       "id": "gotcha-qa-diurnal-checks",
       "kind": "gotcha",
@@ -349,13 +371,14 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:52c133cbf72eccadd165e9d9c2623ac6e897186983d442af2b39eac377ce24cb",
+      "hash": "sha256:a1ff3d6570fad10d1d925419d563896da35ef5d4d611d1114caa121e72e3f450",
       "id": "interface-prediction-surface",
       "kind": "interface",
       "links": [
         "overview",
         "decision-prediction-contract",
-        "gotcha-live-scoring"
+        "gotcha-live-scoring",
+        "gotcha-publishing"
       ],
       "locked": false,
       "maintainer": "agent",
@@ -363,11 +386,12 @@
       "sources": [
         "contracts/prediction-surface.v1.schema.json",
         "docs/SPEC-contract-notes.md",
-        "docs/serving.md"
+        "docs/serving.md",
+        "docs/publishing.md"
       ],
       "status": "current",
       "title": "What contract does this repo expose for HF band-opening predictions?",
-      "verified_commit": "889762f",
+      "verified_commit": "825cdcd",
       "verified_date": "2026-12-24",
       "visibility": "private"
     },
