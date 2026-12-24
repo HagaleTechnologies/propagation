@@ -59,10 +59,12 @@ ARCHITECTURE.md §3.1 for the full schema table.
 (`fetch_swpc_live`), both in `src/propagation/data/spaceweather.py` and both
 in the same hourly frame shape, so the feature code is shared. The live rules
 (finished periods only, active spacecraft only, provisional Kp and Dst) are in
-docs/DECISIONS/0008-live-spaceweather-frame.md. The live frame ends 1 to 2
-hours behind `as_of`, past the 1-hour feature tolerance (PRO-34); the live
-scorer bridges that gap by carrying each fresh input forward to the anchor
-hour, see docs/serving.md and [[gotcha-live-scoring]].
+docs/DECISIONS/0008-live-spaceweather-frame.md. Both sources stamp rows at
+period start; since PRO-23 the feature code reads each value from its period
+end plus 5 minutes (ADR 0012, [[gotcha-spaceweather-availability]]), so the
+live frame's newest finished period feeds the "now" features. The live
+scorer's bridge stays until PRO-34, see docs/serving.md and
+[[gotcha-live-scoring]].
 
 **Cross-source dedup**: key `(dx_call, de_call, band, mode, window)`;
 source priority `wsprnet > rbn > pskreporter > cqdx`. Applied before labeling
