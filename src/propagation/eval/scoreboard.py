@@ -361,15 +361,18 @@ def load_climatology(
         d = day - timedelta(days=back)
         path = counts_path(out_dir, d)
         if path.is_file():
-            frames.append(pl.read_parquet(path))
-            continue
+            try:
+                frames.append(pl.read_parquet(path))
+                continue
+            except (OSError, pl.exceptions.PolarsError) as exc:
+                warnings.append(f"climatology relabels {d.isoformat()}: unreadable counts ({exc})")
         try:
             labels, n_files = label_day(spots_dir, d, bands)
         except ValueError as exc:
             warnings.append(f"climatology skips {d.isoformat()}: {exc}")
             continue
-        if n_files == 0:
-            continue
+        if n_files == 0 or labels.height == 0:
+            continue  # nothing cached: a later run labels this day again
         counts = label_counts(labels)
         _atomic_parquet(counts, path)
         frames.append(counts)
@@ -411,7 +414,7 @@ def load_p533(
     month = f"{day.year:04d}-{day.month:02d}"
     try:
         used, ssn = ssn_lookup(month, cache_dir)
-    except (KeyError, httpx.HTTPError, OSError, ValueError):
+    except (KeyError, httpx.HTTPError, OSError, ValueError, TypeError):
         return Baseline(reason=P533_NO_SSN)
     model = P533Model({month: float(ssn)}, max_workers=workers,
                       cache_path=cache_dir / P533_CACHE_NAME)
@@ -427,10 +430,6 @@ def _mean(total: float | None, n: int | None) -> float | None:
     if total is None or not n:
         return None
     return float(total) / n
-
-
-def _band_sort(bands: Sequence[str]) -> list[str]:
-    return sorted(bands, key=lambda b: (_BAND_RANK.get(b, len(BAND_ORDER)), b))
 
 
 def _sums_by_band(
@@ -817,11 +816,10 @@ def _fmt_pct(value: float | None) -> str:
 def _fmt_mark(block: dict[str, Any]) -> str:
     verdict = block["verdict"]
     if verdict in (BETTER, WORSE, NO_CLEAR):
-        def pct(v):
-            return "?" if v is None else f"{100 * v:+.1f}%".replace("+", "") if v < 0 \
-                else f"+{100 * v:.1f}%"
-        return f"{verdict}, {pct(block['rel_brier'])} [{pct(block['ci_low'])}, " \
-               f"{pct(block['ci_high'])}]"
+        def pct(v: float | None) -> str:
+            return "?" if v is None else f"{100 * v:+.1f}%"
+        return (f"{verdict}, {pct(block['rel_brier'])} [{pct(block['ci_low'])}, "
+                f"{pct(block['ci_high'])}]")
     if verdict == ONE_DAY:
         rel = block["rel_brier"]
         return ONE_DAY if rel is None else f"{ONE_DAY}, {100 * rel:+.1f}%"
@@ -1059,7 +1057,9 @@ def _run(args: argparse.Namespace, day: date, now: datetime,
             f"no surfaces with valid_from from {_fmt_time(lo)} to {_fmt_time(hi)} in "
             f"{args.surfaces_dir}{extra}"
         )
-    bands = slots.bands
+    # Every band, not only the slots' bands: label_counts/<day>.parquet is
+    # reused by later days, which may score bands this day's surfaces lack.
+    bands = list(BAND_ORDER)
     try:
         labels, n_files = label_day(args.spots_dir, day, bands)
     except ValueError as exc:

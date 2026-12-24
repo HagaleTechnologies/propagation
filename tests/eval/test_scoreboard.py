@@ -267,7 +267,10 @@ def test_unlabeled_slot_is_unscored_not_closed(day_case, tmp_path):
     every = [a + b for a in "ABCDEFGHIJKLMNOPQR" for b in "ABCDEFGHIJKLMNOPQR"]
     lonely = next(f for f in every if f not in used)
     cells = day_case.cells + [(lonely, lonely, "20m")]
-    pct = lambda k, j, vf: 100 if k == len(cells) - 1 else 70  # noqa: E731
+
+    def pct(k, j, vf):
+        return 100 if k == len(cells) - 1 else 70
+
     extra = write_surfaces(tmp_path / "s", cells, D0, 96, [0, 3600], pct)
     empty = sb.Baseline(reason="x")
     base = sb.score_day(sb.read_day_slots(day_case.surfaces, D), day_case.labels, empty,

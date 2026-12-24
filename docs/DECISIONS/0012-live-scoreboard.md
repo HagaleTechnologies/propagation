@@ -48,7 +48,11 @@ scores one UTC day per run.
    writes `label_counts/D.parquet`. Climatology for D uses the counts of the
    `--climatology-days` days before D (default 28) through
    `ClimatologyModel.from_counts`, backfilling missing days from the spot
-   directory. With no counts its columns are empty with a reason.
+   directory. Labels are built for every band in the spot files, not only
+   the bands of the day's surfaces, so a count file is complete for a later
+   day that scores more bands. A backfilled day with no labels is not cached,
+   so a later run labels it again. With no counts its columns are empty with
+   a reason.
 9. **D9. P.533 runs when its binary is built.** The SSN is that of the day's
    month or the newest earlier month SWPC has published
    (`p533.ssn_on_or_before`), which refetches a cache file older than 24 hours.

@@ -267,7 +267,13 @@ def ssn_on_or_before(
     table is used. Raises KeyError when no month at or before `month`
     exists."""
     cache_dir = Path(cache_dir)
-    rows = _fetch_solar_cycle(cache_dir)
+    try:
+        rows = _fetch_solar_cycle(cache_dir)
+        if not isinstance(rows, list):
+            raise ValueError("SWPC solar-cycle cache is not a list")
+    except ValueError:
+        # A truncated or corrupt cache file: fetch the table again.
+        rows = _refetch_solar_cycle(cache_dir)
     tags = {r.get("time-tag") for r in rows if isinstance(r, dict)}
     if month not in tags:
         cache = cache_dir / "swpc_solar_cycle.json"
@@ -288,6 +294,10 @@ def ssn_on_or_before(
         tag = r.get("time-tag")
         if not isinstance(tag, str) or not _MONTH_RE.match(tag) or tag > month:
             continue
+        try:
+            _ssn_value(r)
+        except (KeyError, TypeError, ValueError):
+            continue  # a row without a numeric SSN
         if best is None or tag > best["time-tag"]:
             best = r
     if best is None:

@@ -382,3 +382,20 @@ def test_ssn_on_or_before_raises_before_first_month(tmp_path, monkeypatch):
     monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
     with pytest.raises(KeyError, match="2026-03"):
         p533.ssn_on_or_before("2026-03", tmp_path)
+
+
+def test_ssn_on_or_before_refetches_a_corrupt_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "swpc_solar_cycle.json"
+    cache.write_text('[{"time-tag": "2026-0')  # truncated by a killed run
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
+    assert p533.ssn_on_or_before("2026-07", tmp_path) == ("2026-06", 119.4)
+    assert len(calls) == 1
+    assert [r["time-tag"] for r in json.loads(cache.read_text())] == ["2026-04", "2026-05", "2026-06"]
+
+
+def test_ssn_on_or_before_skips_rows_without_a_numeric_ssn(tmp_path):
+    rows = json.loads(SSN_FIXTURE.read_text())
+    rows.append({"time-tag": "2026-07", "ssn": None, "smoothed_ssn": -1})
+    (tmp_path / "swpc_solar_cycle.json").write_text(json.dumps(rows))
+    assert p533.ssn_on_or_before("2026-07", tmp_path) == ("2026-06", 119.4)
