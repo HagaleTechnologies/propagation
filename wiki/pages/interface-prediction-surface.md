@@ -8,13 +8,15 @@ sources:
   - contracts/prediction-surface.v1.schema.json
   - docs/SPEC-contract-notes.md
   - docs/serving.md
+  - docs/publishing.md
 verified:
-  commit: 889762f
+  commit: 825cdcd
   date: 2026-12-24
 links:
   - overview
   - decision-prediction-contract
   - gotcha-live-scoring
+  - gotcha-publishing
 ---
 This repo PRODUCES the `propagation.prediction-surface.v1` contract — a
 batch-published JSON surface of HF path-cell openness and expected SNR.
@@ -41,7 +43,10 @@ adoption question is dispensa Q-0029.
 - **Producer**: `python -m propagation.serving.score` (PRO-29) writes one
   surface per run from a model bundle, 24h30m of hourly spot files and a
   space-weather frame; operator notes in `docs/serving.md`, traps in
-  [[gotcha-live-scoring]]. Scheduling and publishing are not built.
+  [[gotcha-live-scoring]]. `python -m propagation.serving.cycle` (PRO-30)
+  publishes it as `latest.json.gz` plus permanent `surface-*.json.gz` copies
+  and a `status.json`; operator notes in `docs/publishing.md`, traps in
+  [[gotcha-publishing]].
 - **`inputs` block**: live surfaces carry an additive top-level `inputs`
   object (per-input `newest`, `age_s`, `limit_s`, `status`, plus
   `abstained`, `abstained_on`, `null_features`) that says why a surface

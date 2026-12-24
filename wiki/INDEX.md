@@ -16,6 +16,7 @@
 - [What will bite you about saving a model and cutting training data at an end date?](pages/gotcha-model-bundles.md) — Three traps around trained-model persistence (PRO-27). The normative rules
 - [What will bite you if you add a cqdx dependency?](pages/gotcha-open-closed-boundary.md) — This repo is intended to be open source; cqdx is closed. If you import any
 - [What will bite you about implementing from a plan drafted before its dependencies merged?](pages/gotcha-plan-drift-before-merge.md) — A single PR (#10) once drafted implementation plans for M1 through M4, all
+- [What will bite you when publishing prediction surfaces to the stable latest.json.gz path?](pages/gotcha-publishing.md) — Traps behind the publisher `python -m propagation.serving.cycle` (PRO-30).
 - [What will bite you about the QA diurnal-ratio checks (1 and 2)?](pages/gotcha-qa-diurnal-checks.md) — QA checks 1 (20m day/night open-rate ratio > 2) and 2 (160m/80m night/day
 - [What will bite you about Serena symbol search and thoughts docs?](pages/gotcha-serena-and-thoughts-tooling.md) — Serena symbol search in this repo is configured by `.serena/project.yml`.
 - [What will bite you when fetching live WSPR spots from wspr.live?](pages/gotcha-wspr-live.md) — Traps behind the live WSPR fetcher `python -m propagation.data.wspr_live`
