@@ -19,6 +19,16 @@ import polars as pl
 
 from propagation.data.spaceweather import fetch_omni2_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet
+from propagation.eval.compare import (
+    AdoptionRule,
+    DEFAULT_SEED,
+    aligned_p_open,
+    compare_models,
+    format_comparison,
+    pair_predictions,
+    summarize_pairs,
+    write_comparison,
+)
 from propagation.eval.report import write_headline_report
 from propagation.eval.splits import blocked_cv_gap_hours
 from propagation.eval.stratify import fetch_definitive_kp, tag_storm_windows
@@ -68,10 +78,16 @@ def enforce_blocked_cv_gap(
 
 
 def write_three_model_slice_reports(
-    models: dict[str, object], labels: pl.DataFrame, out_dir: Path,
+    models: dict[str, object], labels: pl.DataFrame, out_dir: Path, *, seed: int = DEFAULT_SEED,
 ) -> dict[str, dict[str, dict]]:
     """Same pattern as scripts/eval_m1.py::write_slice_reports, extended to
-    three models. `labels` must carry `open` and `is_storm`."""
+    three models. `labels` must carry `open` and `is_storm`.
+
+    PRO-33: each slice also gets comparison_table.csv and comparison.json
+    (propagation.eval.compare): every model scored on the cells all of them
+    predicted, with a day-level 95% interval. Only `overall` carries the
+    adoption verdict. headline_table.csv is unchanged (each model on its own
+    non-null rows)."""
     out_dir = Path(out_dir)
     slices = {
         "overall": labels,
@@ -82,8 +98,11 @@ def write_three_model_slice_reports(
     for slice_name, sl in slices.items():
         results[slice_name] = {}
         slice_dir = out_dir / slice_name
+        p_open: dict[str, pl.Series] = {}
         for model_name, model in models.items():
-            pred = model.predict(sl).drop_nulls("p_open")
+            raw = model.predict(sl)
+            p_open[model_name] = aligned_p_open(sl, raw, model_name)
+            pred = raw.drop_nulls("p_open")
             if pred.height == 0:
                 print(f"{model_name} abstained on all {sl.height} rows in slice {slice_name!r} — skipping")
                 continue
@@ -93,6 +112,13 @@ def write_three_model_slice_reports(
                 model_name=model_name,
                 out_dir=slice_dir,
             )
+        summary = summarize_pairs(pair_predictions(sl, p_open), list(models), horizon_hours=0.0)
+        report = compare_models(
+            summary, seed=seed,
+            rule=AdoptionRule() if slice_name == "overall" else None, label=slice_name,
+        )
+        write_comparison(report, slice_dir)
+        print(format_comparison(report))
     return results
 
 
@@ -153,6 +179,7 @@ def main() -> None:
     for slice_name, per_model in results.items():
         print(f"{slice_name}: {per_model}")
     print(f"wrote {out_dir}/{{overall,storm,quiet}}/headline_table.csv")
+    print(f"wrote {out_dir}/{{overall,storm,quiet}}/comparison_table.csv and comparison.json")
 
 
 if __name__ == "__main__":

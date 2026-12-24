@@ -30,5 +30,9 @@ def reliability_bins(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 10) -
     return bins
 
 
-def pr_auc_score(y_true: np.ndarray, y_prob: np.ndarray) -> float:
-    return float(average_precision_score(y_true, y_prob))
+def pr_auc_score(
+    y_true: np.ndarray, y_prob: np.ndarray, sample_weight: np.ndarray | None = None,
+) -> float:
+    """Average precision; `sample_weight` weighs rows the same way a
+    row-replicated array would (integer weight k == k copies of the row)."""
+    return float(average_precision_score(y_true, y_prob, sample_weight=sample_weight))

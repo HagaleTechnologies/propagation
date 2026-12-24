@@ -133,7 +133,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:f64ec14cddb2268770bc2ace3d46abaa6f806ffb2c68c280fb2476d18f38b579",
+      "hash": "sha256:78868072e5d85434339f922d6811b61f09b982d331719a3fd0bd5062b240ea66",
       "id": "gotcha-eval-rules",
       "kind": "gotcha",
       "links": [
@@ -146,12 +146,14 @@
       "path": "pages/gotcha-eval-rules.md",
       "sources": [
         "ARCHITECTURE.md",
-        "docs/SPEC-labeling.md"
+        "docs/SPEC-labeling.md",
+        "docs/DECISIONS/0011-day-level-comparison-and-adoption-rule.md",
+        "src/propagation/eval/compare.py"
       ],
       "status": "current",
       "title": "What will bite you about evaluation (blocked CV, full label set)?",
-      "verified_commit": "5431900",
-      "verified_date": "2026-07-19",
+      "verified_commit": "825cdcd",
+      "verified_date": "2026-12-24",
       "visibility": "private"
     },
     {
