@@ -1,0 +1,112 @@
+{
+  "schema": "propagation.prediction-surface.v1",
+  "generated_at": "2026-01-20T12:07:00Z",
+  "valid_from": "2026-01-20T12:00:00Z",
+  "valid_until": "2026-01-20T12:30:00Z",
+  "model": {
+    "id": "gbt",
+    "version": "2026.01.19",
+    "trained_through": "2026-01-18"
+  },
+  "reference": {
+    "cell_scheme": "maidenhead-field",
+    "snr": "ft8eq-2500hz-100w"
+  },
+  "horizons_s": [
+    0,
+    10800
+  ],
+  "n_cells": 4,
+  "columns": {
+    "tx_field": [
+      "EM",
+      "FN",
+      "FN",
+      "JO"
+    ],
+    "rx_field": [
+      "JO",
+      "EM",
+      "JO",
+      "FN"
+    ],
+    "band": [
+      "20m",
+      "20m",
+      "20m",
+      "15m"
+    ],
+    "p_open_pct": [
+      [
+        71,
+        64
+      ],
+      [
+        88,
+        80
+      ],
+      [
+        93,
+        85
+      ],
+      [
+        42,
+        57
+      ]
+    ],
+    "confidence": [
+      1,
+      2,
+      2,
+      0
+    ]
+  },
+  "inputs": {
+    "abstained": false,
+    "abstained_on": [],
+    "spots": {
+      "newest": "2026-01-20T12:06:59Z",
+      "age_s": 1,
+      "limit_s": 1800,
+      "status": "ok",
+      "files": 26,
+      "rows": 48533
+    },
+    "kp": {
+      "newest": "2026-01-20T08:00:00Z",
+      "age_s": 14820,
+      "limit_s": 21600,
+      "status": "ok",
+      "filled_hours": 4
+    },
+    "f107": {
+      "newest": "2026-01-20T11:00:00Z",
+      "age_s": 4020,
+      "limit_s": 172800,
+      "status": "ok",
+      "filled_hours": 1
+    },
+    "bz_gsm": {
+      "newest": "2026-01-20T11:00:00Z",
+      "age_s": 4020,
+      "limit_s": 21600,
+      "status": "ok",
+      "filled_hours": 1
+    },
+    "solar_wind_speed": {
+      "newest": "2026-01-20T11:00:00Z",
+      "age_s": 4020,
+      "limit_s": 21600,
+      "status": "ok",
+      "filled_hours": 1
+    },
+    "dst": {
+      "newest": "2026-01-20T11:00:00Z",
+      "age_s": 4020,
+      "limit_s": 21600,
+      "status": "ok",
+      "filled_hours": 1
+    },
+    "null_features": []
+  }
+}

@@ -20,8 +20,9 @@ finer than 1% is illusory); SNR is integer dB. Halves payload vs floats and
 avoids cross-platform float-formatting drift.
 
 **Null = abstain.** A `null` in a per-horizon slot means the model declines to
-predict (out-of-universe cell at that horizon, low-confidence SNR). Consumers
-must render abstention as "no data", never as 0%.
+predict (out-of-universe cell at that horizon, low-confidence SNR, or an input
+older than its freshness limit (see Live surfaces)). Consumers must render
+abstention as "no data", never as 0%.
 
 **Sparse by construction.** Only cells in the activity-gated universe
 (SPEC-labeling §2, plus model-scored extensions) appear. Absence of a cell
@@ -95,6 +96,54 @@ Every surface traces to one training run through a **model bundle**
   anything. Nothing in a bundle is a pickle. This guards against
   corruption and accidental edits, not against a deliberate rewrite of the
   manifest and the files together (bundles are not signed).
+
+## Live surfaces
+
+A surface written by the live scorer (`python -m propagation.serving.score`,
+PRO-29; operator notes in docs/serving.md) carries an optional top-level
+`inputs` object, an additive property within v1. It says how old each input
+was and why a surface abstained. A consumer may ignore it; one that reads it
+can explain a null surface.
+
+- `inputs.abstained` — `true` when every `p_open_pct` slot is null because an
+  input failed its freshness rule. `null` slots keep their v1 meaning
+  (abstain); this only says why.
+- `inputs.abstained_on` — the inputs that caused it, in the order `spots`,
+  `kp`, `f107`, `bz_gsm`, `solar_wind_speed`, `dst`; empty when not
+  abstained.
+- One object per input: `spots`, `kp`, `f107`, `bz_gsm`,
+  `solar_wind_speed`, `dst`. Each has:
+  - `newest` — the newest spot `ts`, or the newest hourly stamp with a value,
+    as RFC 3339 UTC, or `null` when there is none;
+  - `age_s` — whole seconds from `newest` to `generated_at` (`null` when
+    `newest` is);
+  - `limit_s` — the freshness limit in seconds;
+  - `status` — `ok`, `too_old` when `age_s > limit_s`, or `missing` when
+    there is no value at all.
+- `spots` also has `files` (hourly files read) and `rows` (spot rows used).
+- Each space-weather input also has `filled_hours`: the trailing hours, up to
+  the hour of `valid_from`, that carried the newest value forward (the live
+  frame lags by 1 to 2 hours; docs/serving.md explains the bridge). When the
+  live SWPC feed for that input failed, it also has `error`, the feed's
+  one-line error.
+- `inputs.null_features` — the space-weather model features that were null
+  for every cell, or `null` when no feature matrix was built (abstained, or
+  zero cells).
+
+Spots that are `too_old` or `missing` abstain the surface, and so does a
+space-weather input that is `too_old`. A space-weather input that is
+`missing` does not: its features go to the model as null and appear in
+`null_features`. `contracts/examples/live-inputs.json` shows the block.
+
+**Live population.** A live surface lists every cell on the bundle's bands
+that was in the activity-gated universe in any window from `valid_from` − 24
+hours through the `valid_from` window, judged from spots up to the scoring
+time. Evaluation scored a cell only at windows where it was in the universe,
+judged with spots up to 45 minutes after the window (docs/REVIEW-FINDINGS.md
+R2). So a live surface includes cells evaluation would have left unlabeled
+(active yesterday, quiet now) and leaves out cells that first become active
+after the scoring time, and evaluation scores do not describe live output
+exactly. Live output carries no quality claim.
 
 ## Validation and limits
 

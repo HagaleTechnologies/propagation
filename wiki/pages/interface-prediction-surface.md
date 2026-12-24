@@ -7,12 +7,14 @@ maintainer: agent
 sources:
   - contracts/prediction-surface.v1.schema.json
   - docs/SPEC-contract-notes.md
+  - docs/serving.md
 verified:
-  commit: 5c2dac7
-  date: 2026-07-07
+  commit: 889762f
+  date: 2026-12-24
 links:
   - overview
   - decision-prediction-contract
+  - gotcha-live-scoring
 ---
 This repo PRODUCES the `propagation.prediction-surface.v1` contract — a
 batch-published JSON surface of HF path-cell openness and expected SNR.
@@ -36,6 +38,15 @@ adoption question is dispensa Q-0029.
 - **Version pin**: v1 is current. Breaking changes produce `v2`; dual-publish
   for ≥60 days. Additive fields (new optional columns) allowed without bump.
   See docs/SPEC-contract-notes.md §"Versioning & evolution".
+- **Producer**: `python -m propagation.serving.score` (PRO-29) writes one
+  surface per run from a model bundle, 24h30m of hourly spot files and a
+  space-weather frame; operator notes in `docs/serving.md`, traps in
+  [[gotcha-live-scoring]]. Scheduling and publishing are not built.
+- **`inputs` block**: live surfaces carry an additive top-level `inputs`
+  object (per-input `newest`, `age_s`, `limit_s`, `status`, plus
+  `abstained`, `abstained_on`, `null_features`) that says why a surface
+  abstained. Defined in docs/SPEC-contract-notes.md "Live surfaces"; example
+  `contracts/examples/live-inputs.json`.
 - **Consumer obligations** (summary from docs/SPEC-contract-notes.md):
   validate `schema` const; ignore unknown properties; treat `valid_until` as
   a hard staleness deadline; render null as absence; do not interpolate between
