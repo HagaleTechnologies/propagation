@@ -23,8 +23,9 @@ $ python -m propagation.serving.score --bundle DIR --spots-dir DIR \
   bands come from the bundle; a horizon the bundle has no model for is never
   listed.
 - `--spots-dir`: a directory of hourly spot files named
-  `<source>-YYYY-MM-DDTHH.parquet` (the PSK Reporter collector writes
-  `pskreporter-…`).
+  `<source>-YYYY-MM-DDTHH.parquet`. The PSK Reporter collector writes
+  `pskreporter-…`. `python -m propagation.data.wspr_live` writes
+  `wsprnet-…` from wspr.live (docs/wspr-live.md).
 - `--space-weather`: a Parquet file in the OMNI2 frame shape
   (`SPACEWEATHER_SCHEMA`: `time`, `kp`, `f107`, `bz_gsm`,
   `solar_wind_speed`, `dst`), or `live` to call `fetch_swpc_live(now)`.

@@ -79,6 +79,10 @@ The boundary is deliberate and enforced:
   terms (non-commercial spirit, attribution, don't hammer the servers). This repo
   ships *code* and *derived model artifacts*, not redistributed raw spot dumps;
   extraction scripts pull from the canonical public archives and cache locally.
+  The live WSPR fetcher reads wspr.live, whose terms require results
+  "accessable free of charge for everyone" and forbid "commercial or profit
+  oriented use cases", so no published surface may depend on it until a
+  person confirms those terms fit (see docs/wspr-live.md).
 - **`baselines/p533/upstream/` is a license carve-out.** The vendored
   ITURHFProp tree (ITU-R P.533-14 reference implementation) ships no LICENSE
   file and is not MIT/Apache-2.0 — it carries the ITU's own implementer-scoped
