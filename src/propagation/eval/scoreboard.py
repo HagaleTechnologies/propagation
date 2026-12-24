@@ -13,7 +13,7 @@ the last 7 and 30 days.
     python -m propagation.eval.scoreboard --surfaces-dir DIR --spots-dir DIR \\
         --out-dir DIR --day YYYY-MM-DD
 
-Runbook: docs/scoreboard.md. Decisions: docs/DECISIONS/0012-live-scoreboard.md.
+Runbook: docs/scoreboard.md. Decisions: docs/DECISIONS/0013-live-scoreboard.md.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import math
 import os
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -348,16 +348,26 @@ class Baseline:
     ssn: float | None = None
 
 
+def climatology_lag_days(horizon_s: int) -> int:
+    """Whole days to drop before `day` so climatology for horizon `horizon_s`
+    learns only from days that ended by the earliest `valid_from` it scores.
+    The earliest window of D is D 00:00, from valid_from D 00:00 - h, so a day d
+    may enter only when d + 1 day <= D 00:00 - h: ceil(h / 1 day) days."""
+    return max(0, -(-int(horizon_s) // int(DAY.total_seconds())))
+
+
 def load_climatology(
-    out_dir: Path | str, spots_dir: Path | str, day: date, bands: Sequence[str], n_days: int
+    out_dir: Path | str, spots_dir: Path | str, day: date, bands: Sequence[str], n_days: int,
+    *, lag_days: int = 0,
 ) -> tuple[Baseline, list[str]]:
     """`ClimatologyModel.from_counts` over the label counts of the `n_days`
-    days before `day` (never `day` itself). A missing count file is labeled
-    from the spot directory and written; a day with no spot files is skipped;
-    a spot-file error on such a day skips it with a warning line (D8)."""
+    days before `day - lag_days` (never `day` itself; `lag_days` comes from
+    `climatology_lag_days`). A missing count file is labeled from the spot
+    directory and written; a day with no spot files is skipped; a spot-file
+    error on such a day skips it with a warning line (D8)."""
     warnings: list[str] = []
     frames: list[pl.DataFrame] = []
-    for back in range(n_days, 0, -1):
+    for back in range(n_days + lag_days, lag_days, -1):
         d = day - timedelta(days=back)
         path = counts_path(out_dir, d)
         if path.is_file():
@@ -450,7 +460,7 @@ def _sums_by_band(
 def score_day(
     slots: DaySlots,
     labels: pl.DataFrame,
-    climatology: Baseline,
+    climatology: Baseline | Mapping[int, Baseline],
     p533: Baseline,
     *,
     day: date,
@@ -459,7 +469,9 @@ def score_day(
 ) -> pl.DataFrame:
     """One row per (model_id, model_version, trained_through, band, horizon_s)
     with the D14 columns (D3 to D7, D12). Slots join labels on window, tx
-    field, rx field and band; a slot with no label is unscored, never closed."""
+    field, rx field and band; a slot with no label is unscored, never closed.
+    `climatology` is one baseline for every horizon, or one per horizon
+    (`_run` cuts each off at its horizon's earliest `valid_from`)."""
     label_frame = labels.select(
         pl.col("window_start").cast(pl.Datetime("us", "UTC")),
         *[pl.col(c).cast(pl.Utf8) for c in CELL],
@@ -481,6 +493,7 @@ def score_day(
         members = groups[model_key]
         horizons = sorted({h for s in members for h in s.horizons})
         for h in horizons:
+            clim = climatology[h] if isinstance(climatology, Mapping) else climatology
             parts = [
                 s.frame.select(*CELL, pl.col(f"h{h}").alias("pct")).with_columns(
                     pl.lit(s.valid_from + timedelta(seconds=h))
@@ -505,11 +518,11 @@ def score_day(
                 "model": (pairs["pct"].cast(pl.Float64) / 100.0).alias("p_model")
             }
             cells = pairs.select(*KEY)
-            if climatology.model is not None and pairs.height:
-                p["clim"] = climatology.model.predict(cells)["p_open"].cast(pl.Float64)
+            if clim.model is not None and pairs.height:
+                p["clim"] = clim.model.predict(cells)["p_open"].cast(pl.Float64)
             if p533.model is not None and pairs.height:
                 p["p533"] = p533.model.predict(cells)["p_open"].cast(pl.Float64)
-            clim_models = ["model", "clim"] if climatology.model is not None else ["model"]
+            clim_models = ["model", "clim"] if clim.model is not None else ["model"]
             clim_sums = _sums_by_band(pairs, p, clim_models, h)
             p533_sums = (
                 _sums_by_band(pairs, p, ["model", "p533"], h) if p533.model is not None else {}
@@ -542,7 +555,7 @@ def score_day(
                     "brier": _mean(brier_sum, n_pairs),
                     "log_loss": _mean(ll_sum, n_pairs),
                 }
-                if climatology.model is not None:
+                if clim.model is not None:
                     cb = float(cs["brier_clim"]) if cs else 0.0
                     cl = float(cs["log_loss_clim"]) if cs else 0.0
                     row.update(clim_brier_sum=cb, clim_log_loss_sum=cl,
@@ -550,8 +563,8 @@ def score_day(
                                clim_reason=None)
                 else:
                     row.update(clim_brier_sum=None, clim_log_loss_sum=None, clim_brier=None,
-                               clim_log_loss=None, clim_reason=climatology.reason)
-                row.update(clim_fit_days=climatology.fit_days, clim_fit_rows=climatology.fit_rows)
+                               clim_log_loss=None, clim_reason=clim.reason)
+                row.update(clim_fit_days=clim.fit_days, clim_fit_rows=clim.fit_rows)
                 if p533.model is not None:
                     ps = p533_sums.get(band)
                     pn = int(ps["n"]) if ps else 0
@@ -888,8 +901,12 @@ def _clim_table(rows: list[dict[str, Any]]) -> list[str]:
            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         c = r["climatology"]
-        thin = not r["enough_data"]
-        open_rate = "-" if r["open_rate"] is None else f"{r['open_rate']:.2f}"
+        # Counts, open rate and the thin rule come from the days that were
+        # compared; with no climatology day, from the model's own days.
+        shown = c if c["n_days"] else r
+        thin = not shown["enough_data"]
+        rate = _mean(shown["n_open"], shown["n_pairs"])
+        open_rate = "-" if rate is None else f"{rate:.2f}"
         if thin:
             scores = ["-"] * 4
             mark = NOT_ENOUGH
@@ -901,9 +918,9 @@ def _clim_table(rows: list[dict[str, Any]]) -> list[str]:
                       _fmt_score(c["model_log_loss"]), _fmt_score(c["log_loss"])]
             mark = _fmt_mark(c)
         out.append(
-            f"| {r['band']} | {_fmt_h(r['horizon_s'])} | {r['n_days']} | {r['n_pairs']:,} | "
-            f"{r['n_open']:,} | {r['n_closed']:,} | {open_rate} | {_fmt_pct(r['coverage'])} | "
-            + " | ".join(scores) + f" | {mark} |"
+            f"| {r['band']} | {_fmt_h(r['horizon_s'])} | {shown['n_days']} | "
+            f"{shown['n_pairs']:,} | {shown['n_open']:,} | {shown['n_closed']:,} | {open_rate} | "
+            f"{_fmt_pct(r['coverage'])} | " + " | ".join(scores) + f" | {mark} |"
         )
     if empty:
         out += empty
@@ -1073,8 +1090,16 @@ def _run(args: argparse.Namespace, day: date, now: datetime,
         message = less_data_message(history, day, slots.n_read, n_files)
         if message:
             raise ScoreboardError(message)
-    climatology, clim_warnings = load_climatology(
-        out_dir, args.spots_dir, day, bands, args.climatology_days)
+    # One climatology per issue-day lag: a +h forecast for D 00:00 has
+    # valid_from D 00:00 - h, so its baseline must not learn from labels after that.
+    horizons = sorted({h for s in slots.surfaces for h in s.horizons})
+    by_lag: dict[int, Baseline] = {}
+    clim_warnings: list[str] = []
+    for lag in sorted({climatology_lag_days(h) for h in horizons} or {0}):
+        by_lag[lag], warns = load_climatology(
+            out_dir, args.spots_dir, day, bands, args.climatology_days, lag_days=lag)
+        clim_warnings += [w for w in warns if w not in clim_warnings]
+    climatology = {h: by_lag[climatology_lag_days(h)] for h in horizons}
     p533 = loader(day, out_dir / CACHE_DIR, skip=args.no_p533, workers=args.p533_workers)
     rows = score_day(slots, labels, climatology, p533, day=day,
                      scored_at=now.astimezone(timezone.utc), spot_files=n_files)
@@ -1091,11 +1116,14 @@ def _run(args: argparse.Namespace, day: date, now: datetime,
     print(f"  surfaces: {slots.n_read} read, {slots.n_invalid} invalid, valid_from "
           f"{_fmt_time(slots.first_valid_from)} to {_fmt_time(slots.last_valid_from)}")
     print(f"  spots: {n_files} files, {labels.height:,} labels in the day")
-    if climatology.model is not None:
-        print(f"  climatology: {climatology.fit_days} days before {day.isoformat()}, "
-              f"{climatology.fit_rows:,} label rows")
-    else:
-        print(f"  climatology: empty ({climatology.reason})")
+    for lag, clim in by_lag.items():
+        hs = [h for h in horizons if climatology_lag_days(h) == lag]
+        which = "" if len(by_lag) == 1 else f" for horizons {_fmt_h(hs[0])} to {_fmt_h(hs[-1])}"
+        if clim.model is not None:
+            print(f"  climatology{which}: {clim.fit_days} days before "
+                  f"{(day - timedelta(days=lag)).isoformat()}, {clim.fit_rows:,} label rows")
+        else:
+            print(f"  climatology{which}: empty ({clim.reason})")
     if p533.model is not None:
         print(f"  p533: SSN {p533.ssn:g} from {p533.ssn_month}")
     else:

@@ -6,7 +6,7 @@ each model version, band and horizon it writes the model's Brier score,
 clipped log loss, pair count, open rate and coverage, next to the same
 measures for climatology on the same pairs and for P.533 on its own pairs.
 After every run it rewrites a Markdown and a JSON summary of the last 7 and
-30 days. The design record is docs/DECISIONS/0012-live-scoreboard.md. This
+30 days. The design record is docs/DECISIONS/0013-live-scoreboard.md. This
 page is for whoever runs the command.
 
 ## The command
@@ -28,8 +28,9 @@ python -m propagation.eval.scoreboard --surfaces-dir DIR --spots-dir DIR --out-d
 - `--day`: the UTC day to score. It must be over: its labels need spots until
   00:30 UTC the next day, so the command refuses a day whose end plus 30
   minutes is still in the future.
-- `--climatology-days`: how many days before `--day` the climatology baseline
-  learns from. Default 28, at least 1.
+- `--climatology-days`: how many days the climatology baseline learns from.
+  Default 28, at least 1. For horizon h they are the days before
+  `--day` minus ceil(h / 24 h) days, so h = 0 uses the days before `--day`.
 - `--no-p533`: leave the P.533 columns empty with the reason
   `skipped (--no-p533)`.
 - `--p533-workers`: threads for P.533 calls, at least 1. Default: the CPU
@@ -67,7 +68,7 @@ All files live in `--out-dir`.
 
 Every file is written to a temporary file in the same directory and then
 renamed over the old one, so a reader never sees half a file. The history
-schema is listed in ADR 0012 D14. Each row keeps sums as well as means, so
+schema is listed in ADR 0013 D14. Each row keeps sums as well as means, so
 the summaries pool days exactly without reading spots again.
 
 ## What is scored
@@ -116,7 +117,11 @@ keeps its own log loss; the clip above is used only here and in
 Climatology is always scored. It is `ClimatologyModel` (open rate per cell
 and hour of day) built with `ClimatologyModel.from_counts` from the label
 counts of the 28 days before the scored day (`--climatology-days`). The day's
-own labels never enter. Each run writes its day's counts to
+own labels never enter. A row with horizon h gets its own climatology that
+learns only from days that ended by the earliest surface `valid_from` it
+scores, D 00:00 minus h: its 28 days end ceil(h / 24 h) days earlier, so h = 0 uses
+the days through D - 1 and 1 h to 24 h use the days through D - 2.
+`clim_fit_days` and `clim_fit_rows` are per row. Each run writes its day's counts to
 `label_counts/`. A missing earlier day is labeled from the spot directory
 and its count file written, and a spot-file error on such a day skips it with
 a warning. With no earlier counts at all, the climatology columns are empty

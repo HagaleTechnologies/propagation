@@ -1,4 +1,4 @@
-# 0012: A daily scoreboard scores stored surfaces against spot-derived labels
+# 0013: A daily scoreboard scores stored surfaces against spot-derived labels
 
 ## Status
 
@@ -47,7 +47,10 @@ scores one UTC day per run.
 8. **D8. Climatology learns from the scoreboard's own label counts.** Each run
    writes `label_counts/D.parquet`. Climatology for D uses the counts of the
    `--climatology-days` days before D (default 28) through
-   `ClimatologyModel.from_counts`, backfilling missing days from the spot
+   `ClimatologyModel.from_counts`. For horizon h the window ends
+   ceil(h / 24 h) days earlier, so no baseline learns from labels after the
+   earliest `valid_from` it is compared at (D 00:00 minus h). Missing days are
+   backfilled from the spot
    directory. Labels are built for every band in the spot files, not only
    the bands of the day's surfaces, so a count file is complete for a later
    day that scores more bands. A backfilled day with no labels is not cached,

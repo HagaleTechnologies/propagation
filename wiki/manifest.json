@@ -1,11 +1,6 @@
 {
-<<<<<<< HEAD
-  "generated_at": "2026-12-24T20:44:58Z",
-  "head_commit": "ca2a987",
-=======
-  "generated_at": "2026-12-24T21:15:45Z",
-  "head_commit": "171b5d8",
->>>>>>> a38d37549d9b8bc2c024e8438c25876ca87f07d0
+  "generated_at": "2026-12-24T22:29:04Z",
+  "head_commit": "964746c",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -357,7 +352,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:a00a91c9f196effa6fab686b50293ffd07d7ad60d6cd8891804e318bc0a457cf",
+      "hash": "sha256:c5ac24a1c14e544a64d4124f15e36aacb27b9eb293906432e173a98e9b1d44de",
       "id": "gotcha-scoreboard",
       "kind": "gotcha",
       "links": [

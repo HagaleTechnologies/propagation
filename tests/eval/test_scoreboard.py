@@ -165,10 +165,17 @@ def test_day_is_scored_with_climatology_on_same_pairs(day_case, scored):
     assert history.height == 6
     assert sorted(history.select("band", "horizon_s").rows()) == sorted(
         (b, h) for b in BANDS for h in (0, 3600))
-    clim = ClimatologyModel().fit(day_case.earlier)
+    # A +1h forecast for D 00:00 has valid_from in D - 1, so its climatology
+    # stops at D - 2: it must not learn from labels after that valid_from.
+    clims = {0: ClimatologyModel().fit(day_case.earlier),
+             3600: ClimatologyModel().fit(pl.concat(
+                 [sb.label_day(day_case.full, D - timedelta(days=k), BANDS)[0]
+                  for k in (3, 2)]))}
     for band in BANDS:
         for h in (0, 3600):
+            clim = clims[h]
             r = _row(history, band, h)
+            assert r["clim_fit_days"] == (3 if h == 0 else 2)
             exp = _expected_pairs(day_case.labels.filter(pl.col("band") == band), h)
             n = exp.height
             n_open = int(exp["open"].sum())
@@ -663,6 +670,20 @@ def test_thin_rows_show_counts_and_not_enough_data(counts):
         assert f"{n:,}" in line and f"{n_open:,}" in line and f"{n_closed:,}" in line
         for mark in (sb.BETTER, sb.WORSE, sb.NO_CLEAR):
             assert mark not in line
+
+
+def test_climatology_table_counts_come_from_compared_days():
+    early = _hist_row(D - timedelta(days=1), n=6_000, n_open=3_000)
+    early.update(clim_brier_sum=None, clim_log_loss_sum=None, clim_reason=sb.CLIM_NO_HISTORY)
+    history = _history([early, _hist_row(D, n=8_000, n_open=2_000)])
+    md = sb.render_markdown(sb.summary_document(history))
+    sections = md.split("Model and climatology, same pairs:")[1:]
+    assert len(sections) == 2  # 7-day and 30-day windows
+    for section in sections:
+        table = section.split("Model and P.533")[0]
+        rows = [line for line in table.splitlines() if line.startswith("| 20m | 0h |")]
+        assert len(rows) == 1
+        assert rows[0].startswith("| 20m | 0h | 1 | 8,000 | 2,000 | 6,000 | 0.25 |"), rows[0]
 
 
 @pytest.mark.parametrize("counts", [(5_000, 250, 4_750), (5_000, 4_750, 250)])

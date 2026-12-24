@@ -25,7 +25,7 @@ from propagation.eval.scoreboard import (
 
 REPO = Path(__file__).resolve().parents[2]
 RUNBOOK = REPO / "docs" / "scoreboard.md"
-ADR = REPO / "docs" / "DECISIONS" / "0012-live-scoreboard.md"
+ADR = REPO / "docs" / "DECISIONS" / "0013-live-scoreboard.md"
 SECTIONS = [
     "## The command", "## Files", "## What is scored", "## Measures", "## Baselines",
     "## Summaries", "## Scoring a day again", "## Running it daily", "## Cost",
@@ -118,4 +118,4 @@ def test_adr_records_decisions():
     for heading in ("## Context", "## Decision", "## Consequences"):
         assert heading in text, heading
     runbook = RUNBOOK.read_text(encoding="utf-8")
-    assert "0012-live-scoreboard.md" in runbook
+    assert "0013-live-scoreboard.md" in runbook
