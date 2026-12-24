@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import threading
 import time
@@ -318,3 +319,83 @@ def test_predict_without_cache_path_does_not_touch_disk(monkeypatch, tmp_path):
     cells = _cells([(ts, "EM", "PM", "20m")])
     model.predict(cells)
     assert list(tmp_path.iterdir()) == []
+
+
+def _fixture_get(calls, payload=None, fail=False):
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        assert url == p533.SWPC_SOLAR_CYCLE_URL
+        if fail:
+            raise p533.httpx.ConnectError("offline")
+
+        class R:
+            status_code = 200
+
+            def json(self):
+                return payload if payload is not None else json.loads(SSN_FIXTURE.read_text())
+
+            def raise_for_status(self):
+                pass
+        return R()
+    return fake_get
+
+
+def test_ssn_on_or_before_falls_back_to_newest_month(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
+    now = time.time()
+    assert p533.ssn_on_or_before("2026-07", tmp_path, now=now) == ("2026-06", 119.4)
+    assert p533.ssn_on_or_before("2026-05", tmp_path, now=now) == ("2026-05", 128.7)
+    assert p533.ssn_on_or_before("2026-04", tmp_path, now=now) == ("2026-04", 133.0)
+    # The first call fetched; the fresh cache is not refetched for 2026-07.
+    assert len(calls) == 1
+
+
+def test_ssn_on_or_before_refreshes_stale_cache(tmp_path, monkeypatch):
+    old = json.loads(SSN_FIXTURE.read_text())[:2]  # through 2026-05
+    cache = tmp_path / "swpc_solar_cycle.json"
+    cache.write_text(json.dumps(old))
+    stale = time.time() - 2 * 86_400
+    os.utime(cache, (stale, stale))
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
+    assert p533.ssn_on_or_before("2026-06", tmp_path) == ("2026-06", 119.4)
+    assert len(calls) == 1
+    assert [r["time-tag"] for r in json.loads(cache.read_text())] == ["2026-04", "2026-05", "2026-06"]
+
+
+def test_ssn_on_or_before_keeps_table_when_refresh_fails(tmp_path, monkeypatch):
+    old = json.loads(SSN_FIXTURE.read_text())[:2]
+    cache = tmp_path / "swpc_solar_cycle.json"
+    cache.write_text(json.dumps(old))
+    stale = time.time() - 2 * 86_400
+    os.utime(cache, (stale, stale))
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls, fail=True))
+    assert p533.ssn_on_or_before("2026-06", tmp_path) == ("2026-05", 128.7)
+    assert len(calls) == 1
+    assert json.loads(cache.read_text()) == old
+
+
+def test_ssn_on_or_before_raises_before_first_month(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
+    with pytest.raises(KeyError, match="2026-03"):
+        p533.ssn_on_or_before("2026-03", tmp_path)
+
+
+def test_ssn_on_or_before_refetches_a_corrupt_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "swpc_solar_cycle.json"
+    cache.write_text('[{"time-tag": "2026-0')  # truncated by a killed run
+    calls = []
+    monkeypatch.setattr(p533.httpx, "get", _fixture_get(calls))
+    assert p533.ssn_on_or_before("2026-07", tmp_path) == ("2026-06", 119.4)
+    assert len(calls) == 1
+    assert [r["time-tag"] for r in json.loads(cache.read_text())] == ["2026-04", "2026-05", "2026-06"]
+
+
+def test_ssn_on_or_before_skips_rows_without_a_numeric_ssn(tmp_path):
+    rows = json.loads(SSN_FIXTURE.read_text())
+    rows.append({"time-tag": "2026-07", "ssn": None, "smoothed_ssn": -1})
+    (tmp_path / "swpc_solar_cycle.json").write_text(json.dumps(rows))
+    assert p533.ssn_on_or_before("2026-07", tmp_path) == ("2026-06", 119.4)

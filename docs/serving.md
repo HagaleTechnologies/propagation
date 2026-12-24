@@ -8,8 +8,9 @@ read the file is in docs/SPEC-contract-notes.md, including its
 
 This command writes one file and exits. `python -m propagation.serving.cycle`
 (PRO-30, docs/publishing.md) runs the same scoring for an outside scheduler
-and publishes the result at a stable name; uploading and the live scoreboard
-are not built.
+and publishes the result at a stable name. `python -m propagation.eval.scoreboard`
+(PRO-31, docs/scoreboard.md) scores stored surfaces daily against spot-derived
+labels; uploading and hosting the scoreboard are not built.
 
 ## The command
 

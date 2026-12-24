@@ -7,10 +7,12 @@ field-center math. Standalone: no cqdx dependency (README boundaries).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -222,6 +224,85 @@ def ssn_by_month(months: list[str], cache_dir: Path) -> dict[str, float]:
         smoothed = r.get("smoothed_ssn", -1.0)
         out[m] = float(smoothed) if smoothed is not None and smoothed >= 0 else float(r["ssn"])
     return out
+
+
+def _ssn_value(row: dict) -> float:
+    smoothed = row.get("smoothed_ssn", -1.0)
+    return float(smoothed) if smoothed is not None and smoothed >= 0 else float(row["ssn"])
+
+
+_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _refetch_solar_cycle(cache_dir: Path) -> list[dict]:
+    """Fetch the SWPC table again and replace the cache file atomically."""
+    resp = httpx.get(SWPC_SOLAR_CYCLE_URL, timeout=30)
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, list):
+        raise ValueError("SWPC solar-cycle table is not a list")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=cache_dir, prefix=".swpc_solar_cycle.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data))
+        os.replace(tmp, cache_dir / "swpc_solar_cycle.json")
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return data
+
+
+def ssn_on_or_before(
+    month: str, cache_dir: Path, *, max_age_s: int = 86_400, now: float | None = None
+) -> tuple[str, float]:
+    """(month_used, SSN) for the newest SWPC month at or before `month`
+    ('YYYY-MM'), with `ssn_by_month`'s smoothed-else-observed rule.
+
+    SWPC publishes a month only after it ends, so the current month is
+    usually missing. When `month` is missing and the cache file is older
+    than `max_age_s` (against `now`, default the clock), the table is
+    fetched again and the cache rewritten; if that fetch fails, the old
+    table is used. Raises KeyError when no month at or before `month`
+    exists."""
+    cache_dir = Path(cache_dir)
+    try:
+        rows = _fetch_solar_cycle(cache_dir)
+        if not isinstance(rows, list):
+            raise ValueError("SWPC solar-cycle cache is not a list")
+    except ValueError:
+        # A truncated or corrupt cache file: fetch the table again.
+        rows = _refetch_solar_cycle(cache_dir)
+    tags = {r.get("time-tag") for r in rows if isinstance(r, dict)}
+    if month not in tags:
+        cache = cache_dir / "swpc_solar_cycle.json"
+        clock = time.time() if now is None else now
+        try:
+            age = clock - cache.stat().st_mtime
+        except OSError:
+            age = math.inf
+        if age > max_age_s:
+            try:
+                rows = _refetch_solar_cycle(cache_dir)
+            except (httpx.HTTPError, OSError, ValueError):
+                pass
+    best: dict | None = None
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        tag = r.get("time-tag")
+        if not isinstance(tag, str) or not _MONTH_RE.match(tag) or tag > month:
+            continue
+        try:
+            _ssn_value(r)
+        except (KeyError, TypeError, ValueError):
+            continue  # a row without a numeric SSN
+        if best is None or tag > best["time-tag"]:
+            best = r
+    if best is None:
+        raise KeyError(f"no SWPC SSN entry at or before {month}")
+    return best["time-tag"], _ssn_value(best)
 
 
 _CACHE_SCHEMA = {
