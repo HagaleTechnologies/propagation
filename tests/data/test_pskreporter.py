@@ -470,11 +470,17 @@ def test_on_message_never_raises(tmp_path, monkeypatch):
     [
         {"sc": 123}, {"md": 7}, {"f": float("inf")}, {"rc": ["K1ABC"]}, {"sl": 123}, {"b": ["15m"]},
         {"f": 10**40}, {"f": 10**30}, {"f": True}, {"rp": 10**6},
+        # JSON allows a lone-surrogate escape; json.loads returns it as a str
+        # that Parquet cannot encode.
+        {"md": "FT8\ud800"}, {"sl": "JO93fn42\ud800"}, {"rl": "HM68jp36\udc00"},
     ],
-    ids=["sc-int", "md-int", "f-inf", "rc-list", "sl-int", "b-list", "f-1e40", "f-1e30", "f-bool", "rp-1e6"],
+    ids=[
+        "sc-int", "md-int", "f-inf", "rc-list", "sl-int", "b-list", "f-1e40", "f-1e30", "f-bool", "rp-1e6",
+        "md-surrogate", "sl-surrogate", "rl-surrogate",
+    ],
 )
 def test_poison_payload_cannot_block_an_hour(tmp_path, poison):
-    """AC11: one payload with the wrong types is skipped, not raised."""
+    """AC11: one payload with the wrong types or unencodable text is skipped, not raised."""
     bad = dict(REAL_PAYLOAD, **poison)
     assert parse_pskreporter_payload(bad) is None
     out_path = tmp_path / "pskreporter-2022-09-05T20.parquet"

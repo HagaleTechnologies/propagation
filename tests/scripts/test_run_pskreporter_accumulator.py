@@ -1,6 +1,7 @@
 """AC5/AC6 (ticket scenario 3): a stop signal writes the buffer and the exit
 code says whether anything was lost. Each case runs the real entry point in a
-child process with a fake MQTT client, so the signal hits a real process."""
+child process with a fake MQTT client, so the signal hits a real process.
+The tests need POSIX signals and select() on a pipe; CI runs them on Linux."""
 import select
 import signal
 import subprocess
@@ -59,8 +60,6 @@ class FakeClient:
 
 sys.exit(main(["--out-dir", OUT_DIR], client_factory=FakeClient, flush_interval_s=3600))
 '''
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 
 
 def _run_and_signal(tmp_path: Path, out_dir: Path, sig: int) -> tuple[int, str, int]:

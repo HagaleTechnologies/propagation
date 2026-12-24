@@ -144,7 +144,8 @@ def _optional_str(value: object) -> str | None:
 
 def parse_pskreporter_payload(payload: dict) -> dict | None:
     """One payload to one spot row, or None. Never raises: a payload with the
-    wrong types is skipped, so it cannot fail its hour's write on every retry."""
+    wrong types, or a mode or grid that is not valid UTF-8, is skipped, so it
+    cannot fail its hour's write on every retry."""
     if not isinstance(payload, dict):
         return None
     ts = spot_time(payload)
@@ -164,6 +165,12 @@ def parse_pskreporter_payload(payload: dict) -> dict | None:
         mode = mode.strip().upper()
         dx_grid = _optional_str(payload.get("sl"))
         de_grid = _optional_str(payload.get("rl"))
+        # Hygiene does not check these three fields' text, so a lone-surrogate
+        # JSON escape would reach the Parquet write and fail the whole hour.
+        # encode() raises UnicodeEncodeError, a ValueError, for such text.
+        for text in (mode, dx_grid, de_grid):
+            if text is not None:
+                text.encode("utf-8")
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
         return None
     return {
