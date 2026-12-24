@@ -8,14 +8,16 @@ sources:
   - ARCHITECTURE.md
   - docs/DECISIONS/0008-live-spaceweather-frame.md
   - docs/DECISIONS/0010-pskreporter-live-collector-flush.md
+  - docs/wspr-live.md
   - src/propagation/data/spaceweather.py
   - src/propagation/data/pskreporter.py
 verified:
-  commit: c53a619
-  date: 2026-12-23
+  commit: 825cdcd
+  date: 2026-12-24
 links:
   - overview
   - gotcha-open-closed-boundary
+  - gotcha-wspr-live
 ---
 The data pipeline converts heterogeneous amateur-radio spot archives from
 multiple public sources (plus one optional private accelerant) into a unified
@@ -41,6 +43,11 @@ ARCHITECTURE.md §3.1 for the full schema table.
 
 **Extractors** (one Python module per source, `src/propagation/data/`):
 - `extract-wsprnet` — WSPRnet monthly CSV.gz archives (public, 2008–present)
+- `wspr_live`: live WSPR spots for the scorer, because the archive lags
+  months. `python -m propagation.data.wspr_live` runs from cron, queries
+  wspr.live and merges into hourly `wsprnet-YYYY-MM-DDTHH.parquet` files,
+  rows mapped exactly as the archive maps them. Not a training source.
+  Operator page docs/wspr-live.md; traps in [[gotcha-wspr-live]]
 - `extract-rbn` — RBN daily CSV zip archives (public, 2009–present)
 - `extract-pskreporter` — live MQTT subscriber, accumulates going forward;
   writes each UTC hour's file on a 2-minute timer by atomic replace (reader
