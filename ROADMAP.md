@@ -48,8 +48,10 @@ solar-dependent — the hard case worth proving early).
 - **Status (PRO-29, PRO-30):** `serving/score.py` writes one surface per run
   (see `docs/serving.md`), and `serving/cycle.py` scores, validates and
   publishes it to a directory each time a scheduler runs it (see
-  `docs/publishing.md`); uploading, a public address, alerts and the
-  scoreboard are not built.
+  `docs/publishing.md`); `python -m propagation.eval.scoreboard` (PRO-31,
+  `docs/scoreboard.md`) scores stored surfaces daily against spot-derived
+  labels; uploading, a public address, alerts and hosting the scoreboard are
+  not built.
 - `serving/score.py` emits `prediction-surface.v1` JSON every 15 min (launchd
   on the Mac first); contract schema + docs published in `contracts/`
   (mirrored to dispensa if adopted ecosystem-wide).

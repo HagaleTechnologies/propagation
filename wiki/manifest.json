@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T16:51:06Z",
-  "head_commit": "18d32a4",
+  "generated_at": "2026-12-24T18:28:38Z",
+  "head_commit": "e495062",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -349,6 +349,29 @@
       "title": "What will bite you about the QA diurnal-ratio checks (1 and 2)?",
       "verified_commit": "5f75677",
       "verified_date": "2026-07-14",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:a00a91c9f196effa6fab686b50293ffd07d7ad60d6cd8891804e318bc0a457cf",
+      "id": "gotcha-scoreboard",
+      "kind": "gotcha",
+      "links": [
+        "gotcha-eval-rules",
+        "gotcha-live-scoring",
+        "gotcha-publishing",
+        "decision-p533-baseline"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-scoreboard.md",
+      "sources": [
+        "src/propagation/eval/scoreboard.py",
+        "docs/scoreboard.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when scoring stored surfaces on the live scoreboard?",
+      "verified_commit": "e495062",
+      "verified_date": "2026-12-24",
       "visibility": "private"
     },
     {

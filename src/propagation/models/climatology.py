@@ -27,6 +27,43 @@ class ClimatologyModel:
         )
         return self
 
+    COUNT_COLUMNS = ("tx_field", "rx_field", "band", "hour_of_day", "n", "n_open")
+
+    @classmethod
+    def from_counts(cls, counts: pl.DataFrame) -> "ClimatologyModel":
+        """The model `fit` would give on the labels these counts came from.
+
+        `counts` has one row per (tx_field, rx_field, band, hour_of_day) with
+        `n` labels and `n_open` open labels. Rows from several days may repeat
+        a group; they are summed again. Raises ValueError on missing columns,
+        no rows, or a total `n` of 0 (an empty label frame makes `fit` fail
+        too, with a TypeError)."""
+        missing = [c for c in cls.COUNT_COLUMNS if c not in counts.columns]
+        if missing:
+            raise ValueError(f"label counts lack columns {missing}")
+        if counts.height == 0:
+            raise ValueError("label counts have no rows")
+        total_n = int(counts["n"].cast(pl.Int64).sum())
+        if total_n <= 0:
+            raise ValueError("label counts total n is 0")
+        total_open = int(counts["n_open"].cast(pl.Int64).sum())
+        model = cls()
+        model._global_rate = total_open / total_n
+        model._rates = (
+            counts.with_columns(pl.col("hour_of_day").cast(pl.Int8))
+            .group_by(["tx_field", "rx_field", "band", "hour_of_day"])
+            .agg(
+                pl.col("n").cast(pl.Int64).sum().alias("_n"),
+                pl.col("n_open").cast(pl.Int64).sum().alias("_n_open"),
+            )
+            .filter(pl.col("_n") > 0)
+            .select(
+                "tx_field", "rx_field", "band", "hour_of_day",
+                (pl.col("_n_open").cast(pl.Float64) / pl.col("_n").cast(pl.Float64)).alias("p_open"),
+            )
+        )
+        return model
+
     def predict(self, cells: pl.DataFrame) -> pl.DataFrame:
         if self._rates is None:
             raise RuntimeError("call fit() before predict()")
