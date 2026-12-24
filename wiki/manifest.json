@@ -1,6 +1,11 @@
 {
+<<<<<<< HEAD
   "generated_at": "2026-12-24T08:41:37Z",
   "head_commit": "96e1f9f",
+=======
+  "generated_at": "2026-12-24T08:35:44Z",
+  "head_commit": "71ff05e",
+>>>>>>> d6a7e31a769c928ce442807f5aa785e502905d49
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -200,6 +205,29 @@
       "visibility": "private"
     },
     {
+      "hash": "sha256:22ce951e3fb7f94c16a74ecb72608c53ec5488c89f6d9f9acc3d31271dfdd973",
+      "id": "gotcha-live-scoring",
+      "kind": "gotcha",
+      "links": [
+        "interface-prediction-surface",
+        "subsystem-data-pipeline",
+        "gotcha-model-bundles"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-live-scoring.md",
+      "sources": [
+        "src/propagation/serving/score.py",
+        "docs/serving.md",
+        "docs/SPEC-contract-notes.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when scoring a live prediction surface from recent spots?",
+      "verified_commit": "889762f",
+      "verified_date": "2026-12-24",
+      "visibility": "private"
+    },
+    {
       "hash": "sha256:595d8db40e89d9cbcb67c572ca7858800d5847dddfa32c0d31afe5c879822d94",
       "id": "gotcha-live-system-bugs",
       "kind": "gotcha",
@@ -326,24 +354,26 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:a33071bcd2aa7a5f05c90a63bb06c70afa61e70654b107c5c13d72ce0d47d06f",
+      "hash": "sha256:52c133cbf72eccadd165e9d9c2623ac6e897186983d442af2b39eac377ce24cb",
       "id": "interface-prediction-surface",
       "kind": "interface",
       "links": [
         "overview",
-        "decision-prediction-contract"
+        "decision-prediction-contract",
+        "gotcha-live-scoring"
       ],
       "locked": false,
       "maintainer": "agent",
       "path": "pages/interface-prediction-surface.md",
       "sources": [
         "contracts/prediction-surface.v1.schema.json",
-        "docs/SPEC-contract-notes.md"
+        "docs/SPEC-contract-notes.md",
+        "docs/serving.md"
       ],
       "status": "current",
       "title": "What contract does this repo expose for HF band-opening predictions?",
-      "verified_commit": "5c2dac7",
-      "verified_date": "2026-07-07",
+      "verified_commit": "889762f",
+      "verified_date": "2026-12-24",
       "visibility": "private"
     },
     {
@@ -371,7 +401,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:8ff92785ed92bf0bb68d25221e3a0b9701c7c550a01b076e8574bb6b86842071",
+      "hash": "sha256:c06271b303427f023619ce1148293dd76c5275f84cd56ca297b78de0688df8c4",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [
