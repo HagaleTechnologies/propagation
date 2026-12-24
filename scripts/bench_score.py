@@ -188,7 +188,6 @@ def fixed_size_bundle(
     params = dict(_LGB_PARAMS)
     params["min_data_in_leaf"] = 100
     params["num_leaves"] = 127
-    params["learning_rate"] = 0.02
     booster = lgb.train(params, lgb.Dataset(X, label=y, feature_name=list(FEATURE_COLUMNS)), num_boost_round=trees)
     raw = booster.predict(X[: n_rows // 4])
     iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(raw, y[: n_rows // 4])

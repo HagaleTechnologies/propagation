@@ -370,7 +370,7 @@ def bridge_space_weather(
         if st.status != "ok" or st.newest is None:
             filled[name] = 0
             continue
-        value = frame.filter(pl.col("time") == st.newest)[name].item()
+        value = frame.filter((pl.col("time") == st.newest) & pl.col(name).is_not_null())[name][-1]
         target = (pl.col("time") > st.newest) & (pl.col("time") <= anchor)
         filled[name] = frame.filter(target).height
         frame = frame.with_columns(
@@ -490,8 +490,15 @@ def score(
 
 
 def read_space_weather(path: Path | str) -> pl.DataFrame:
-    """An OMNI2-shaped Parquet frame (SPACEWEATHER_SCHEMA); a naive `time` is UTC."""
-    return _read_space_weather_frame(pl.read_parquet(path))
+    """An OMNI2-shaped Parquet frame (SPACEWEATHER_SCHEMA); a naive `time` is
+    UTC. A frame with a null or repeated `time` stamp raises ValueError."""
+    frame = _read_space_weather_frame(pl.read_parquet(path))
+    if frame["time"].null_count():
+        raise ValueError("null time stamps")
+    repeated = frame["time"].filter(frame["time"].is_duplicated()).unique().sort()
+    if repeated.len():
+        raise ValueError(f"repeated time stamps, first {_fmt(repeated[0])}")
+    return frame
 
 
 def write_surface(document: dict[str, Any], path: Path | str) -> None:
@@ -503,6 +510,10 @@ def write_surface(document: dict[str, Any], path: Path | str) -> None:
         data = gzip.compress(data, mtime=0)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
+        # mkstemp creates the file 0600; give it the mode a plain open() would.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.fchmod(fd, 0o666 & ~umask)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         os.replace(tmp, path)

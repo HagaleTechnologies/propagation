@@ -167,7 +167,7 @@ feature code's tolerance.
   `GBTModel.fit` did not finish in 120 s. `tests/conftest.py` caps it for
   pytest; production code never sets it.
 - **Memory** grows about 2 GB per million spots in the 24h30m window (the
-  PRO-29 benchmark below peaked at 2,281 MiB with 985,027 spots read).
+  PRO-29 benchmark below peaked at 2,349 MiB with 985,027 spots read).
 - **PRO-26 dependency.** Until the collector's timer flush ships, the PSK
   Reporter collector flushes only when the UTC hour changes, so a run in the
   second half of an hour sees spots up to 60 minutes old and abstains under
@@ -185,16 +185,16 @@ with wall time and the child's peak RSS. Targets: under 300 s and under
 
 | Cells | Horizons | Spots | Trees per horizon | Wall (s) | Peak RSS (MiB) | CPU quota | OMP_NUM_THREADS | Load average |
 |---|---|---|---|---|---|---|---|---|
-| 20,000 | 6 | 1,063,419 | 2,000 | 90.3 | 2,281 | 6 | 6 | 12.8 to 25.7 |
+| 20,000 | 6 | 1,063,419 | 2,000 | 106.6 | 2,349 | 6 | 6 | 25.2 to 41.1 |
 | 20,000 | 6 | 821,683 | 2,000 | 206.0 | 1,440 | 2 | 2 | 47.5 |
 
 The first row is the PRO-29 implementation run of this script, on
 2026-12-24: `OMP_NUM_THREADS=6 uv run python scripts/bench_score.py
 --work-dir "$(mktemp -d)"` in a container with `cpu.max` `600000 100000` on a
 32-core host (Python 3.12.3, polars 2.2.0, LightGBM 4.7.0). Building the
-inputs and the booster took 20.3 s; the timed child run printed
-`cells=20000 horizons=6 spots=1063419 trees=2000 wall_s=90.3
-peak_rss_mib=2281 exit=0 problems=0`. The Spots column counts generated
+inputs and the booster took 24.6 s; the timed child run printed
+`cells=20000 horizons=6 spots=1063419 trees=2000 wall_s=106.6
+peak_rss_mib=2349 exit=0 problems=0`. The Spots column counts generated
 spots; the scorer read 985,027 of them from 25 hourly files. The load
 average is the 1-minute value before and after the run.
 

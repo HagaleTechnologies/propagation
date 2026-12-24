@@ -253,3 +253,23 @@ def test_example_inputs_block_matches_scorer(live_case):
     for name in score_mod.INPUT_ORDER:
         assert list(theirs[name]) == list(ours[name]), name
     assert validate(example) == []
+
+
+def test_space_weather_with_repeated_hours_exits_1(live_case, tmp_path, capsys):
+    bad = tmp_path / "omni_repeated.parquet"
+    pl.concat([live_case.space_weather, live_case.space_weather.tail(3)]).write_parquet(bad)
+    out = tmp_path / "x.json"
+    assert main(_args(live_case, live_case.spots_dir, out, space_weather=bad)) == 1
+    assert capsys.readouterr().err.startswith(f"failed: space weather {bad}: repeated time stamps, first ")
+    assert not out.exists()
+
+
+def test_surface_file_gets_the_umask_mode(live_case, tmp_path, capsys):
+    out = tmp_path / "surface.json"
+    old = os.umask(0o022)
+    try:
+        assert main(_args(live_case, live_case.spots_dir, out)) == 0
+    finally:
+        os.umask(old)
+    capsys.readouterr()
+    assert out.stat().st_mode & 0o777 == 0o644
