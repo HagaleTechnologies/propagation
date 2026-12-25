@@ -12,8 +12,9 @@ Usage:
     Pass --include-rbn to merge RBN (CW ground truth, propagation.data.rbn)
     spots in alongside WSPRnet before building labels -- PRO-8's second
     acceptance scenario. Downloads one archive per day in every requested
-    train/eval month (best-effort; a day with no RBN archive is skipped, not
-    fatal), so expect this to add real wall-clock time and disk beyond the
+    train/eval month (a day the archive lacks, HTTP 404, is skipped and listed;
+    any other HTTP error or a dropped connection stops the run and names the
+    day), so expect this to add real wall-clock time and disk beyond the
     monthly WSPRnet archives.
 
     Storm/quiet slicing and the full 11-band x 6-horizon historical sweep are
@@ -35,12 +36,18 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 import polars as pl
 
 from propagation.data.dedup import dedup_spots
-from propagation.data.rbn import LocationResolver, download_rbn_archive, extract_rbn
+from propagation.data.rbn import (
+    RBN_ARCHIVE_URL,
+    LocationResolver,
+    download_rbn_archive,
+    extract_rbn,
+)
 from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
 from propagation.data.spaceweather import fetch_omni2_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet_bands
@@ -128,25 +135,59 @@ def _rbn_month_archive_paths(ym: str, raw_dir: Path) -> list[tuple[dt.date, Path
     ]
 
 
-def _download_rbn_month(ym: str, raw_dir: Path) -> list[Path]:
-    """Best-effort per day: reversebeacon.net not having an archive for a
-    given date is a real, plausible gap (not a bug) -- skip that day rather
-    than aborting the whole month's extraction over it."""
-    paths = []
+class RbnArchiveError(RuntimeError):
+    """An RBN daily archive could not be fetched for a reason other than the
+    archive lacking that day (HTTP 404). The message names the day."""
+
+
+class RbnMonthDownload(NamedTuple):
+    paths: list[Path]
+    skipped: list[dt.date]
+
+
+def _download_rbn_month(ym: str, raw_dir: Path) -> RbnMonthDownload:
+    """Per day: a day reversebeacon.net has no archive for (HTTP 404) is a
+    real gap, so it is skipped and returned in `skipped`. Any other HTTP
+    status (403, 429, 5xx) or a failed transfer raises RbnArchiveError naming
+    the day, so two runs of one month cannot silently train on different
+    days. Finished days stay on disk, so a re-run resumes at the failed day."""
+    paths: list[Path] = []
+    skipped: list[dt.date] = []
     for date, p in _rbn_month_archive_paths(ym, raw_dir):
         if not p.exists():
             print(f"downloading {p.name}...")
+            url = RBN_ARCHIVE_URL.format(date=date)
             try:
                 download_rbn_archive(date, p)
-            except httpx.HTTPStatusError as e:
-                print(f"  skipping {p.name}: {e}")
-                continue
+            except httpx.HTTPStatusError as exc:
+                resp = exc.response
+                if resp.status_code == 404:
+                    print(f"  skipping {p.name}: no RBN archive for {date.isoformat()} (HTTP 404)")
+                    skipped.append(date)
+                    continue
+                msg = (
+                    f"RBN archive for {date.isoformat()} answered HTTP "
+                    f"{resp.status_code} {resp.reason_phrase} ({url})"
+                )
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after is not None:
+                    msg += f"; Retry-After: {retry_after}"
+                raise RbnArchiveError(msg) from exc
+            except httpx.HTTPError as exc:
+                raise RbnArchiveError(
+                    f"RBN archive for {date.isoformat()} failed to download ({url}): "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
         paths.append(p)
-    return paths
+    return RbnMonthDownload(paths=paths, skipped=skipped)
 
 
 def _build_rbn_spots_for_month(
-    ym: str, bands: list[str], raw_dir: Path, resolve_location: LocationResolver | None = None
+    ym: str,
+    bands: list[str],
+    raw_dir: Path,
+    resolve_location: LocationResolver | None = None,
+    skipped: list[dt.date] | None = None,
 ) -> pl.DataFrame:
     """PRO-8's second acceptance scenario: RBN spots merged alongside
     WSPRnet's, feeding the same build_universe/build_labels pipeline (see
@@ -154,9 +195,13 @@ def _build_rbn_spots_for_month(
     archives are small (reversebeacon.net's own docs cite 300k+ spots on a
     contest day, well under WSPRnet's tens-of-millions-per-month volume), so
     unlike extract_wsprnet_bands this doesn't need a single-pass multi-band
-    variant to stay memory-safe."""
+    variant to stay memory-safe. When `skipped` is given, it is extended with
+    each day the archive lacks (HTTP 404)."""
+    month = _download_rbn_month(ym, raw_dir)
+    if skipped is not None:
+        skipped.extend(month.skipped)
     frames = []
-    for p in _download_rbn_month(ym, raw_dir):
+    for p in month.paths:
         for band in bands:
             result = extract_rbn(p, band=band, resolve_location=resolve_location)
             if result.spots.height:
@@ -477,6 +522,7 @@ def run_acceptance(
     *,
     wsprnet_loader,
     rbn_loader,
+    rbn_skipped_days: list[dt.date] | None = None,
     pskreporter_loader=None,
     cqdx_loader=None,
     kp_fetch=None,
@@ -492,13 +538,19 @@ def run_acceptance(
     """Run the PRO-10 acceptance comparison for one band at h=0. Returns the
     process exit code: 0 pass, 1 a valid comparison that missed a threshold,
     2 unverified or invalid holdout. All injectable pieces default to the
-    real loaders/models; tests substitute fixtures."""
+    real loaders/models; tests substitute fixtures. `rbn_skipped_days` is the
+    list the RBN loader extends with each day the archive lacks (HTTP 404);
+    the report lists it as `rbn_skipped_days`."""
     band = args.bands[0]
     out_base = Path(out_base) if out_base else Path(args.data_dir) / "reports" / "m3" / "acceptance" / band
     public_report_path = out_base / "public.json"
     augmented_report_path = out_base / "augmented.json"
 
+    def _record_rbn_skips() -> None:
+        report["rbn_skipped_days"] = sorted({d.isoformat() for d in rbn_skipped_days or ()})
+
     def _unverified(reason: str, path: Path) -> int:
+        _record_rbn_skips()
         report["status"] = "unverified"
         report["reason"] = reason
         _write_acceptance_report(report, path)
@@ -514,6 +566,7 @@ def run_acceptance(
             "train": {s: 0 for s in (*PUBLIC_SOURCES, "cqdx")},
             "eval": {s: 0 for s in (*PUBLIC_SOURCES, "cqdx")},
         },
+        "rbn_skipped_days": [],
         "eval_labels_by_month": {},
         "eval_cohort_sha256": None,
         "storm": None,
@@ -557,6 +610,8 @@ def run_acceptance(
                     spots = loader(ym, band)
                 except ValueError as exc:
                     return _unverified(f"Unusable public input: {exc} ", public_report_path)
+                except RbnArchiveError as exc:
+                    return _unverified(f"Public input download failed: {exc} ", public_report_path)
                 spots = spots.filter((pl.col("ts") >= _month_bounds(ym)[0]) & (pl.col("ts") < _month_bounds(ym)[1]))
                 if spots.height:
                     frames.append(normalize_spot_columns(spots))
@@ -566,6 +621,7 @@ def run_acceptance(
                     (public_month_spots[(split, ym)]["source"] == source).sum()
                 )
                 report["public_spots"][split][source] += count
+    _record_rbn_skips()
 
     for split in ("train", "eval"):
         for source in PUBLIC_SOURCES:
@@ -762,9 +818,9 @@ def _acceptance_wsprnet_loader(raw_dir: Path):
     return load
 
 
-def _acceptance_rbn_loader(raw_dir: Path):
+def _acceptance_rbn_loader(raw_dir: Path, skipped: list[dt.date] | None = None):
     def load(ym: str, band: str) -> pl.DataFrame:
-        return _build_rbn_spots_for_month(ym, [band], raw_dir)
+        return _build_rbn_spots_for_month(ym, [band], raw_dir, skipped=skipped)
 
     return load
 
@@ -804,11 +860,13 @@ def main() -> None:
     if args.cqdx_dir is not None and args.acceptance_pskreporter_dir is None:
         ap.error("--cqdx-dir requires --acceptance-pskreporter-dir (acceptance mode)")
     if args.acceptance_pskreporter_dir is not None:
+        rbn_skipped: list[dt.date] = []
         try:
             code = run_acceptance(
                 args,
                 wsprnet_loader=_acceptance_wsprnet_loader(args.data_dir / "raw"),
-                rbn_loader=_acceptance_rbn_loader(args.data_dir / "raw"),
+                rbn_loader=_acceptance_rbn_loader(args.data_dir / "raw", skipped=rbn_skipped),
+                rbn_skipped_days=rbn_skipped,
                 pskreporter_loader=lambda ym, band: load_pskreporter_month(
                     args.acceptance_pskreporter_dir, ym, band
                 ),
