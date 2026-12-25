@@ -9,7 +9,7 @@ sources:
   - scripts/eval_m3.py
   - docs/cqdx-backfill.md
 verified:
-  commit: 518139f
+  commit: 4b7bcba
   date: 2026-12-25
 links:
   - subsystem-data-pipeline

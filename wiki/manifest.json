@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-25T06:35:23Z",
-  "head_commit": "518139f",
+  "generated_at": "2026-12-25T06:35:48Z",
+  "head_commit": "4b7bcba",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -128,7 +128,7 @@
       ],
       "status": "current",
       "title": "What will bite you when downloading the WSPRnet and RBN archives?",
-      "verified_commit": "518139f",
+      "verified_commit": "4b7bcba",
       "verified_date": "2026-12-25",
       "visibility": "private"
     },
