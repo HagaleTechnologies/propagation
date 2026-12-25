@@ -17,7 +17,7 @@ from pathlib import Path
 
 import polars as pl
 
-from propagation.data.spaceweather import fetch_omni2_range
+from propagation.data.spaceweather import fetch_omni2_range, omni2_year_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet
 from propagation.eval.compare import (
     AdoptionRule,
@@ -32,6 +32,12 @@ from propagation.eval.compare import (
 from propagation.eval.report import write_headline_report
 from propagation.eval.splits import blocked_cv_gap_hours
 from propagation.eval.stratify import fetch_definitive_kp, tag_storm_windows
+from propagation.features.coverage import (
+    format_coverage,
+    space_weather_block,
+    spaceweather_coverage,
+    write_coverage_json,
+)
 from propagation.features.matrix import build_feature_matrix
 from propagation.features.universe import build_universe
 from propagation.features.labels import build_labels
@@ -157,11 +163,17 @@ def main() -> None:
     enforce_blocked_cv_gap(train_labels, eval_labels)
 
     cache_dir = args.data_dir / "cache"
-    all_years = sorted({int(ym.split("-")[0]) for ym in list(args.train_months) + list(args.eval_months)})
-    omni = fetch_omni2_range(all_years[0], all_years[-1], cache_dir=cache_dir)
+    omni_years = omni2_year_range(list(args.train_months) + list(args.eval_months))
+    omni = fetch_omni2_range(*omni_years, cache_dir=cache_dir)
 
     train_matrix = build_feature_matrix(train_labels, full_history=train_labels, omni=omni)
     eval_matrix = build_feature_matrix(eval_labels, full_history=eval_labels, omni=omni)
+    coverage = [
+        spaceweather_coverage(train_matrix, "train", 0.0),
+        spaceweather_coverage(eval_matrix, "eval", 0.0),
+    ]
+    for entry in coverage:
+        print(format_coverage(entry))
     train_matrix = train_matrix.with_columns(pl.lit(1.0).alias("sample_weight"))
 
     eval_month_keys = list(args.eval_months)
@@ -180,6 +192,9 @@ def main() -> None:
         print(f"{slice_name}: {per_model}")
     print(f"wrote {out_dir}/{{overall,storm,quiet}}/headline_table.csv")
     print(f"wrote {out_dir}/{{overall,storm,quiet}}/comparison_table.csv and comparison.json")
+    coverage_path = out_dir / "spaceweather_coverage.json"
+    write_coverage_json(coverage_path, space_weather_block(omni_years, coverage))
+    print(f"wrote {coverage_path}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import copy
 import gzip
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -90,6 +91,247 @@ def test_fetch_omni2_range_concatenates_years(tmp_path, monkeypatch):
     monkeypatch.setattr(spaceweather.httpx, "get", fake_get)
     df = spaceweather.fetch_omni2_range(2014, 2015, cache_dir=tmp_path)
     assert len(df) == 6  # 3 rows/year fixture x 2 years
+
+
+# --- OMNI2 lead-in year and cache finality (PRO-42, ADR 0014) ---
+
+_BASE_FIELDS = FIXTURE.read_text().splitlines()[0].split()
+
+
+def _year_text(year, *, real_until=None, kp_code=None, f107=None):
+    """A full-year OMNI2 text built from the fixture's first line. Rows at or
+    after `real_until` carry fill values (as NASA pre-allocates year files);
+    `kp_code(t)` / `f107(t)` override field 38 / 50 per row stamp."""
+    start = datetime(year, 1, 1, tzinfo=timezone.utc)
+    hours = (datetime(year + 1, 1, 1, tzinfo=timezone.utc) - start) // timedelta(hours=1)
+    lines = []
+    for i in range(hours):
+        t = start + timedelta(hours=i)
+        f = list(_BASE_FIELDS)
+        f[0], f[1], f[2] = str(year), str(t.timetuple().tm_yday), str(t.hour)
+        if kp_code is not None:
+            f[38] = str(kp_code(t))
+        if f107 is not None:
+            f[50] = f"{f107(t):.1f}"
+        if real_until is not None and t >= real_until:
+            f[38], f[50], f[16], f[24], f[40] = "99", "999.9", "999.9", "9999.", "99999"
+        lines.append(" ".join(f))
+    return "\n".join(lines) + "\n"
+
+
+class _Resp:
+    def __init__(self, text="", status=200, url="https://example.invalid/"):
+        self.text = text
+        self.status_code = status
+        self._url = url
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            request = httpx.Request("GET", self._url)
+            raise httpx.HTTPStatusError(
+                f"Server error '{self.status_code}'", request=request,
+                response=httpx.Response(self.status_code, request=request),
+            )
+
+
+def _serve(monkeypatch, texts=None, *, error=None, status=200):
+    """Patch httpx.get: serve `texts[url]`, raise `error`, or answer
+    `status`. Returns the list of requested URLs."""
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        if error is not None:
+            raise error
+        return _Resp((texts or {}).get(url, ""), status=status, url=url)
+
+    monkeypatch.setattr(spaceweather.httpx, "get", fake_get)
+    return calls
+
+
+def _stage(cache, year, text, mtime):
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / f"omni2_{year}.dat"
+    path.write_text(text)
+    ts = mtime.timestamp()
+    os.utime(path, (ts, ts))
+    return path
+
+
+def _tmp_files(cache):
+    return sorted(p.name for p in cache.glob("*.tmp")) + sorted(p.name for p in cache.glob(".*.tmp"))
+
+
+def test_omni2_year_range_starts_a_year_before_the_earliest_month():
+    assert spaceweather.omni2_year_range(["2024-01", "2024-02", "2024-03"]) == (2023, 2024)
+    assert spaceweather.omni2_year_range(["2026-12"]) == (2025, 2026)
+    assert spaceweather.omni2_year_range(["2025-02", "2024-11"]) == (2023, 2025)
+
+
+@pytest.mark.parametrize("months", [[], ["2024-1"], ["24-01"]])
+def test_omni2_year_range_rejects_empty_or_malformed_months(months):
+    with pytest.raises(ValueError):
+        spaceweather.omni2_year_range(months)
+
+
+def test_omni2_final_from_is_1_april_of_the_next_year():
+    assert spaceweather.omni2_final_from(2026) == _utc(2027, 4, 1)
+    assert spaceweather.omni2_final_from(2023) == _utc(2024, 4, 1)
+
+
+def test_lead_in_year_fills_the_first_january_window_from_december(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    final = _utc(2025, 6, 1)
+    _stage(cache, 2023, _year_text(
+        2023, kp_code=lambda t: 30,
+        f107=lambda t: 100.0 + t.day if t.month == 12 else 50.0,
+    ), final)
+    _stage(cache, 2024, _year_text(2024, kp_code=lambda t: 50, f107=lambda t: 200.0), final)
+    calls = _serve(monkeypatch)
+    window = pl.DataFrame({"window_start": [_utc(2024, 1, 1)]},
+                          schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+    cols = ["kp_lag48h", "f107_daily", "f107_smoothed_27d"]
+
+    omni = spaceweather.fetch_omni2_range(
+        *spaceweather.omni2_year_range(["2024-01", "2024-02", "2024-03"]), cache,
+    )
+    row = add_spaceweather_features(window, omni, horizon_hours=0.0).row(0, named=True)
+    assert calls == []
+    assert row["kp_lag48h"] == pytest.approx(3.0)  # Kp block 2023-12-29 18:00-21:00
+    assert row["f107_daily"] == pytest.approx(130.0)  # F10.7 of 2023-12-30
+    assert row["f107_smoothed_27d"] == pytest.approx(sum(100 + d for d in range(4, 31)) / 27)
+
+    label_year_only = spaceweather.fetch_omni2_range(2024, 2024, cache)
+    row = add_spaceweather_features(window, label_year_only, horizon_hours=0.0).row(0, named=True)
+    assert {c: row[c] for c in cols} == dict.fromkeys(cols)
+
+
+@pytest.mark.parametrize(("year", "mtime", "downloads"), [
+    pytest.param(2026, _utc(2026, 10, 15), 1, id="unfinished-oct-2026"),
+    pytest.param(2025, _utc(2025, 10, 15), 1, id="cached-before-year-end"),
+    pytest.param(2024, _utc(2025, 1, 5), 1, id="ended-not-settled"),
+    pytest.param(2024, _utc(2025, 3, 31, 23, 59, 59), 1, id="one-second-before-final"),
+    pytest.param(2024, _utc(2025, 4, 1), 0, id="final-at-1-april"),
+    pytest.param(2023, _utc(2025, 6, 25), 0, id="final-long-after"),
+])
+def test_cached_year_is_downloaded_again_until_final(tmp_path, monkeypatch, year, mtime, downloads):
+    cache = tmp_path / "cache"
+    _stage(cache, year, FIXTURE.read_text(), mtime)
+    url = spaceweather.OMNI2_URL.format(year=year)
+    calls = _serve(monkeypatch, {url: FIXTURE.read_text()})
+    df = spaceweather.fetch_omni2_year(year, cache)
+    assert len(df) == 3
+    assert calls == [url] * downloads
+
+
+def _stale_2026(cache):
+    text = _year_text(2026, real_until=_utc(2026, 10, 15))
+    return _stage(cache, 2026, text, _utc(2026, 10, 15)), text
+
+
+def test_unfinished_year_refresh_replaces_the_cache_and_says_why(tmp_path, monkeypatch, capsys):
+    cache = tmp_path / "cache"
+    path, _ = _stale_2026(cache)
+    served = _year_text(2026)
+    _serve(monkeypatch, {spaceweather.OMNI2_URL.format(year=2026): served})
+    df = spaceweather.fetch_omni2_year(2026, cache)
+    assert path.read_text() == served
+    dec20 = df.filter(pl.col("time") == _utc(2026, 12, 20)).row(0, named=True)
+    assert dec20["kp"] is not None and dec20["f107"] is not None
+    out = capsys.readouterr().out
+    assert out.splitlines() == [
+        "downloading omni2_2026.dat again (cached copy from 2026-10-15; 2026 counts as final "
+        "only in a copy downloaded from 2027-04-01)...",
+    ]
+    assert _tmp_files(cache) == []
+
+
+_URL_2026 = "https://spdf.gsfc.nasa.gov/pub/data/omni/low_res_omni/omni2_2026.dat"
+_FAILURES = [
+    pytest.param({"error": httpx.ConnectError("offline")}, id="network-error"),
+    pytest.param({"status": 503}, id="http-error"),
+    pytest.param(
+        {"texts": {_URL_2026: "<html><body>Service unavailable</body></html>"}}, id="html-body",
+    ),
+]
+
+
+@pytest.mark.parametrize("failure", _FAILURES)
+def test_failed_refresh_keeps_the_cached_copy_and_warns(tmp_path, monkeypatch, capsys, failure):
+    cache = tmp_path / "cache"
+    path, staged = _stale_2026(cache)
+    before = (path.read_bytes(), path.stat().st_mtime)
+    _serve(monkeypatch, **failure)
+    df = spaceweather.fetch_omni2_year(2026, cache)
+    assert df.equals(spaceweather._parse_omni2(staged, 2026))
+    assert (path.read_bytes(), path.stat().st_mtime) == before
+    err = capsys.readouterr().err.strip()
+    assert err.startswith("Warning: could not download omni2_2026.dat (")
+    assert err.endswith("using the cached copy from 2026-10-15.")
+    assert _tmp_files(cache) == []
+
+
+@pytest.mark.parametrize(("failure", "raises", "match"), [
+    pytest.param({"error": httpx.ConnectError("offline")}, httpx.ConnectError, "offline",
+                 id="network-error"),
+    pytest.param({"texts": {_URL_2026: "<html><body>Service unavailable</body></html>"}},
+                 ValueError, "is not an OMNI2 year file", id="html-body"),
+])
+def test_failed_download_without_a_cached_copy_raises(tmp_path, monkeypatch, failure, raises, match):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    _serve(monkeypatch, **failure)
+    with pytest.raises(raises, match=match):
+        spaceweather.fetch_omni2_year(2026, cache)
+    assert list(cache.glob("omni2_*")) == []
+    assert _tmp_files(cache) == []
+
+
+def test_failed_refresh_with_an_unreadable_stale_copy_raises_the_download_error(
+    tmp_path, monkeypatch, capsys,
+):
+    cache = tmp_path / "cache"
+    _stage(cache, 2026, "<html><body>not omni2</body></html>", _utc(2026, 10, 15))
+    _serve(monkeypatch, error=httpx.ConnectError("offline"))
+    with pytest.raises(httpx.ConnectError, match="offline"):
+        spaceweather.fetch_omni2_year(2026, cache)
+    assert "using the cached copy" not in capsys.readouterr().err
+    assert _tmp_files(cache) == []
+
+
+def test_interrupted_download_never_leaves_a_partial_cache_file(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    path, _ = _stale_2026(cache)
+    before = path.read_bytes()
+    _serve(monkeypatch, {_URL_2026: _year_text(2026)})
+
+    def interrupted(src, dst):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(spaceweather.os, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        spaceweather.fetch_omni2_year(2026, cache)
+    assert path.read_bytes() == before
+    assert _tmp_files(cache) == []
+
+
+def test_unreadable_final_cache_file_is_downloaded_again(tmp_path, monkeypatch, capsys):
+    cache = tmp_path / "cache"
+    text = FIXTURE.read_text()
+    cut = text.rstrip("\n")
+    cut = cut[: cut.rindex("\n") + 12]  # last line cut after its first fields
+    path = _stage(cache, 2024, cut, _utc(2025, 6, 1))
+    with pytest.raises(IndexError):
+        spaceweather._parse_omni2(cut, 2024)
+    url = spaceweather.OMNI2_URL.format(year=2024)
+    calls = _serve(monkeypatch, {url: text})
+    df = spaceweather.fetch_omni2_year(2024, cache)
+    assert calls == [url]
+    assert len(df) == 3
+    assert path.read_text() == text
+    assert capsys.readouterr().out.splitlines() == [
+        "downloading omni2_2024.dat again (cached copy does not parse)...",
+    ]
 
 
 # --- Live SWPC frame (PRO-24) ---

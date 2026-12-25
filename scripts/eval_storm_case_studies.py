@@ -26,11 +26,17 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import polars as pl
 
-from propagation.data.spaceweather import fetch_omni2_range
+from propagation.data.spaceweather import fetch_omni2_range, omni2_year_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet
 from propagation.eval.report import write_headline_report
 from propagation.eval.splits import blocked_cv_gap_hours
 from propagation.features.labels import build_labels
+from propagation.features.coverage import (
+    format_coverage,
+    space_weather_block,
+    spaceweather_coverage,
+    write_coverage_json,
+)
 from propagation.features.matrix import build_feature_matrix
 from propagation.features.universe import build_universe
 from propagation.features.uptime import build_receiver_uptime
@@ -182,12 +188,14 @@ def main() -> None:
             )
         eval_labels_by_month[ym] = labels
 
-    all_years = sorted({int(ym.split("-")[0]) for ym in list(args.train_months) + eval_months})
-    omni = fetch_omni2_range(all_years[0], all_years[-1], cache_dir=cache_dir)
+    omni_years = omni2_year_range(list(args.train_months) + eval_months)
+    omni = fetch_omni2_range(*omni_years, cache_dir=cache_dir)
 
     train_matrix = build_feature_matrix(
         train_labels, full_history=train_labels, omni=omni, horizon_hours=0.0
     ).with_columns(pl.lit(1.0).alias("sample_weight"))
+    coverage = [spaceweather_coverage(train_matrix, "train", 0.0)]
+    print(format_coverage(coverage[-1]))
 
     p533_model = P533Model(
         ssn_by_month=ssn_by_month(eval_months, cache_dir),
@@ -205,6 +213,8 @@ def main() -> None:
         eval_matrix = build_feature_matrix(
             eval_labels, full_history=eval_labels, omni=omni, horizon_hours=0.0
         )
+        coverage.append(spaceweather_coverage(eval_matrix, f"eval {storm.name}", 0.0))
+        print(format_coverage(coverage[-1]))
         tagged = tag_period(eval_matrix, storm)
         if tagged.height == 0:
             print(f"{storm.name}: no rows in before/during/after window — skipping")
@@ -215,6 +225,9 @@ def main() -> None:
         plot_timeline(models, tagged, storm, storm_dir / "timeline.png")
 
     print(f"wrote {out_root}/<storm>/{{before,during,after}}/headline_table.csv + timeline.png")
+    coverage_path = out_root / "spaceweather_coverage.json"
+    write_coverage_json(coverage_path, space_weather_block(omni_years, coverage))
+    print(f"wrote {coverage_path}")
 
 
 if __name__ == "__main__":

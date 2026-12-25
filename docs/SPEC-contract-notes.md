@@ -94,6 +94,16 @@ Every surface traces to one training run through a **model bundle**
     manifest's `confidence.cut_points` (the table in `confidence.json`) and
     a publisher uses the bundle's values, so a later bundle can change them
     without a schema change.
+- **`training.space_weather`.** How much space weather the training run
+  had (PRO-42, docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md).
+  `omni2_years` lists every OMNI2 year read, starting one year before the
+  earliest training month. `matrices` holds one `train` entry per horizon
+  with `horizon_hours`, `rows` (training label rows) and `null_share`: for
+  each of the 11 space-weather features, the share of rows where it is
+  null, rounded to 6 significant digits. The share measures presence, not
+  completeness: `f107_smoothed_27d` stays non-null over a short 27-day
+  window, so read it with `f107_daily`. Bundles written before PRO-42 lack
+  the key.
 - **Integrity.** The manifest holds a SHA-256 for every bundle file except
   itself, and the loader verifies every hash, refuses missing, unlisted or
   symlinked files, and checks each booster's tree count before parsing

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T22:29:04Z",
-  "head_commit": "964746c",
+  "generated_at": "2026-12-24T22:51:44Z",
+  "head_commit": "0fbfdc5",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -396,7 +396,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:00be4ec632a19ffafdb050791d1ff6f8d5d64d6439b3854394e7d0d6c4fbb495",
+      "hash": "sha256:eb3a7e1e8149ab971fb46247a9ee90bf623ce877cc8a9e2681574515dbf64425",
       "id": "gotcha-spaceweather-availability",
       "kind": "gotcha",
       "links": [
@@ -411,12 +411,14 @@
         "src/propagation/features/spaceweather.py",
         "src/propagation/data/spaceweather.py",
         "tests/test_leakage.py",
-        "docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md"
+        "docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md",
+        "scripts/train_bundle.py",
+        "docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md"
       ],
       "status": "current",
       "title": "What will bite you about OMNI2 start stamps and space-weather availability?",
-      "verified_commit": "c0dbb66",
-      "verified_date": "2026-12-24",
+      "verified_commit": "0fbfdc5",
+      "verified_date": "2026-12-25",
       "visibility": "private"
     },
     {

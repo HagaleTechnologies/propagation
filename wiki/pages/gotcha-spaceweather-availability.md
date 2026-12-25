@@ -9,9 +9,11 @@ sources:
   - src/propagation/data/spaceweather.py
   - tests/test_leakage.py
   - docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md
+  - scripts/train_bundle.py
+  - docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md
 verified:
-  commit: c0dbb66
-  date: 2026-12-24
+  commit: 0fbfdc5
+  date: 2026-12-25
 links:
   - gotcha-label-leakage-via-nulls
   - gotcha-live-scoring
@@ -35,6 +37,15 @@ GBT scores were measured that way and are marked as pre-fix.
   its period end is the end of the 3-hour block, not of the row's hour.
 - **Lags follow the same rule.** `kp_lagNh` is the value that was available
   N hours before the prediction time.
+- **Year files are full length.** NASA fills the unmeasured tail of an
+  OMNI2 year with fill values, so a stale cached copy nulls the newest rows
+  silently instead of shortening the frame. The lead-in year and the
+  1 April finality rule are in
+  docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md; a plain
+  `cp` of the cache resets mtimes and can make a stale copy look final.
+- **A 0% share for `f107_smoothed_27d` proves little.** The 27-day mean
+  stays non-null over a short window. Read its null share with
+  `f107_daily`'s (ADR 0014).
 
 ## Why nothing caught it
 

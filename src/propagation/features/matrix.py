@@ -33,7 +33,7 @@ _SOLAR_COLS = [
     "midpoint_solar_zenith", "tx_control_solar_zenith", "rx_control_solar_zenith",
     "path_daylight_fraction", "midpoint_hours_since_terminator",
 ]
-_SPACEWEATHER_COLS = [
+SPACEWEATHER_COLUMNS = [
     "kp_now", "kp_lag3h", "kp_lag6h", "kp_lag12h", "kp_lag24h", "kp_lag48h",
     "f107_daily", "f107_smoothed_27d", "bz_gsm_now", "solar_wind_speed_now", "dst_now",
 ]
@@ -45,7 +45,7 @@ _HISTORY_COLS = [
     for stat in ("n", "snr")
     for lb in _HISTORY_LOOKBACKS
 ] + ["same_hour_yesterday_open"]
-FEATURE_COLUMNS = _TIME_COLS + _BAND_COLS + _GEOMETRY_COLS + _SOLAR_COLS + _SPACEWEATHER_COLS + _HISTORY_COLS
+FEATURE_COLUMNS = _TIME_COLS + _BAND_COLS + _GEOMETRY_COLS + _SOLAR_COLS + SPACEWEATHER_COLUMNS + _HISTORY_COLS
 
 
 def add_time_features(labels: pl.DataFrame) -> pl.DataFrame:

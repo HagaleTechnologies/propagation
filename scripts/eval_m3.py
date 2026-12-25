@@ -42,7 +42,7 @@ import polars as pl
 from propagation.data.dedup import dedup_spots
 from propagation.data.rbn import LocationResolver, download_rbn_archive, extract_rbn
 from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
-from propagation.data.spaceweather import fetch_omni2_range
+from propagation.data.spaceweather import fetch_omni2_range, omni2_year_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet_bands
 from propagation.eval.compare import (
     PairSummary,
@@ -58,6 +58,12 @@ from propagation.eval.metrics import brier_score, log_loss_score
 from propagation.eval.report import write_headline_report
 from propagation.eval.splits import blocked_cv_gap_hours
 from propagation.eval.stratify import fetch_definitive_kp, tag_storm_windows
+from propagation.features.coverage import (
+    format_coverage,
+    space_weather_block,
+    spaceweather_coverage,
+    write_coverage_json,
+)
 from propagation.features.labels import build_labels
 from propagation.features.matrix import build_feature_matrix
 from propagation.features.universe import build_universe
@@ -520,6 +526,7 @@ def run_acceptance(
         "scores": {},
         "public_gate": None,
         "cqdx_comparison": None,
+        "space_weather": None,
         "status": None,
         "reason": None,
     }
@@ -626,8 +633,8 @@ def run_acceptance(
     # --- features + public fits ---
     if omni_fetch is None:
         omni_fetch = fetch_omni2_range
-    all_years = sorted({int(ym.split("-")[0]) for ym in train_months + eval_months})
-    omni = omni_fetch(all_years[0], all_years[-1], Path(args.data_dir) / "cache")
+    omni_years = omni2_year_range(train_months + eval_months)
+    omni = omni_fetch(*omni_years, Path(args.data_dir) / "cache")
     if matrix_builder is None:
         matrix_builder = build_feature_matrix
     train_matrix = matrix_builder(
@@ -636,6 +643,13 @@ def run_acceptance(
     eval_matrix = matrix_builder(
         eval_labels, full_history=eval_labels, omni=omni, horizon_hours=0.0
     )
+    coverage = [
+        spaceweather_coverage(train_matrix, "train", 0.0),
+        spaceweather_coverage(eval_matrix, "eval", 0.0),
+    ]
+    for entry in coverage:
+        print(format_coverage(entry), file=stderr)
+    report["space_weather"] = space_weather_block(omni_years, coverage)
 
     print("fitting public models...", file=stderr)
     climatology = (climatology_factory or ClimatologyModel)().fit(train_labels)
@@ -717,6 +731,9 @@ def run_acceptance(
     train_matrix_aug = matrix_builder(
         train_labels_aug, full_history=train_labels_aug, omni=omni, horizon_hours=0.0
     ).with_columns(pl.lit(1.0).alias("sample_weight"))
+    aug_entry = spaceweather_coverage(train_matrix_aug, "train_augmented", 0.0)
+    print(format_coverage(aug_entry), file=stderr)
+    report["space_weather"]["matrices"].append(aug_entry)
 
     print("fitting cqdx-augmented GBT...", file=stderr)
     gbt_aug = (gbt_factory or GBTModel)().fit(train_matrix_aug)
@@ -858,8 +875,8 @@ def main() -> None:
     enforce_blocked_cv_gap(train_labels, eval_labels, max_horizon_hours=max_horizon)
 
     cache_dir = args.data_dir / "cache"
-    all_years = sorted({int(ym.split("-")[0]) for ym in list(args.train_months) + list(args.eval_months)})
-    omni = fetch_omni2_range(all_years[0], all_years[-1], cache_dir=cache_dir)
+    omni_years = omni2_year_range(list(args.train_months) + list(args.eval_months))
+    omni = fetch_omni2_range(*omni_years, cache_dir=cache_dir)
     eval_month_keys = list(args.eval_months)
 
     # P533Model's (path, band, month, hour, SSN) key doesn't depend on
@@ -877,6 +894,7 @@ def main() -> None:
 
     out_dir = args.data_dir / "reports" / "m3"
     summaries: list[PairSummary] = []
+    coverage: list[dict] = []
     for horizon_hours in args.horizons:
         train_matrix = build_feature_matrix(
             train_labels, full_history=train_labels, omni=omni, horizon_hours=horizon_hours
@@ -884,6 +902,9 @@ def main() -> None:
         eval_matrix = build_feature_matrix(
             eval_labels, full_history=eval_labels, omni=omni, horizon_hours=horizon_hours
         )
+        for name, frame in (("train", train_matrix), ("eval", eval_matrix)):
+            coverage.append(spaceweather_coverage(frame, name, horizon_hours))
+            print(format_coverage(coverage[-1]))
 
         models = {
             "climatology": ClimatologyModel().fit(train_labels),
@@ -907,6 +928,9 @@ def main() -> None:
         print(f"wrote {csv_path} and {json_path}")
     else:
         print("no comparison written: every band group was empty")
+    coverage_path = out_dir / "spaceweather_coverage.json"
+    write_coverage_json(coverage_path, space_weather_block(omni_years, coverage))
+    print(f"wrote {coverage_path}")
     print(f"peak_rss_mib={peak_rss_mib():.0f} at the end of the run", file=sys.stderr)
 
 
