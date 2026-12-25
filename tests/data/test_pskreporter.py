@@ -8,6 +8,8 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
 
 from propagation.data import pskreporter as pskr_module
 from propagation.data.pskreporter import (
@@ -171,6 +173,7 @@ class _FakeMqttClient:
         self.on_connect = None
         self.on_message = None
         self.on_disconnect = None
+        self.on_subscribe = None
         self.subscriptions: list[str] = []
         self.calls: list[str] = []
 
@@ -562,3 +565,330 @@ def test_flush_log_names_the_file(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
         acc.flush()
     assert "wrote pskreporter-2026-12-22T14.parquet: 1 buffered payloads, 1 rows in file" in caplog.text
+
+
+# --- PRO-51: silence watchdog and subscribe/connect results -----------------
+
+TOPIC_ALL = "pskr/filter/v2/+/#"
+TOPIC_20M = "pskr/filter/v2/20m/#"
+
+
+def _deliver(fake: _FakeMqttClient, when: dt.datetime, i: int = 1) -> None:
+    """One spot through paho's message callback, so the arrival stamp moves
+    (ingest() alone does not stamp)."""
+    fake.on_message(fake, None, _Msg(json.dumps(_spot(when, i)).encode()))
+
+
+def _connected_acc(tmp_path, clock, **kwargs):
+    """An accumulator on a fake client, connected at the clock's time."""
+    fake = _FakeMqttClient()
+    acc = PSKReporterAccumulator(
+        out_dir=tmp_path,
+        client_factory=lambda: fake,
+        clock=clock,
+        on_flush=_RecordingFlush(),
+        **kwargs,
+    )
+    fake.on_connect(fake, None, {}, 0)
+    return acc, fake
+
+
+def _records(caplog, level: int | None = None, text: str | None = None):
+    return [
+        r
+        for r in caplog.records
+        if (level is None or r.levelno == level) and (text is None or text in r.getMessage())
+    ]
+
+
+@pytest.mark.parametrize(
+    "codes, expected",
+    [
+        ([128], "128"),
+        ([ReasonCode(PacketTypes.SUBACK, identifier=0x80)], "Unspecified error"),
+        ([0], None),
+    ],
+    ids=["int-128", "reasoncode-0x80", "granted-0"],
+)
+def test_refused_subscription_logs_error(tmp_path, caplog, codes, expected):
+    """AC6 (ticket scenario 3): a failing SUBACK code is logged at ERROR."""
+    acc, fake = _connected_acc(tmp_path, _FakeClock(_at(12)))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        fake.on_subscribe(fake, None, 1, codes, None)
+    errors = _records(caplog, logging.ERROR)
+    if expected is None:
+        assert errors == []
+        infos = _records(caplog, logging.INFO, f"subscribed to {TOPIC_ALL}")
+        assert len(infos) == 1
+    else:
+        assert len(errors) == 1
+        assert TOPIC_ALL in errors[0].getMessage()
+        assert expected in errors[0].getMessage()
+
+
+def test_on_subscribe_never_raises(tmp_path, caplog):
+    """AC6: odd SUBACK arguments never escape paho's network-thread callback."""
+    acc, fake = _connected_acc(tmp_path, _FakeClock(_at(12)))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        for codes in (None, "notalist", [object()], (0, 128)):
+            fake.on_subscribe(fake, None, 1, codes, None)
+    assert len(_records(caplog, logging.ERROR, TOPIC_ALL)) == 1  # only the (0, 128) tuple
+
+
+def test_refused_connect_logs_error_and_does_not_subscribe(tmp_path, caplog):
+    """AC7: a refused CONNACK is logged at ERROR and nothing is subscribed."""
+    fake = _FakeMqttClient()
+    PSKReporterAccumulator(out_dir=tmp_path, client_factory=lambda: fake, clock=_FakeClock(_at(12)))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        fake.on_connect(fake, None, {}, ReasonCode(PacketTypes.CONNACK, identifier=0x87))
+    assert len(_records(caplog, logging.ERROR)) == 1
+    assert _records(caplog, text="subscribing to") == []
+    assert fake.subscriptions == []
+    fake.on_connect(fake, None, {}, ReasonCode(PacketTypes.CONNACK, identifier=0))
+    assert fake.subscriptions == [TOPIC_ALL]
+
+
+def test_silence_warning_names_last_message_and_topic(tmp_path, caplog):
+    """AC1 (ticket scenario 1): connected, last spot at 12:00, a WARNING at
+    12:10 naming the last message time and the topic."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 9, 59)
+        acc.check_silence()
+        assert _records(caplog, text="no message") == []
+        clock.now = _at(12, 10)
+        acc.check_silence()
+    warnings = _records(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    assert "2026-12-22T12:00:00+00:00" in warnings[0].getMessage()
+    assert TOPIC_ALL in warnings[0].getMessage()
+    assert fake.calls == []
+
+
+def test_silence_warning_repeats_at_most_once_per_flush_interval(tmp_path, caplog):
+    """AC2: the warning repeats once per flush interval (120 s), no more."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        for when in (_at(12, 10), _at(12, 10, 1), _at(12, 11), _at(12, 11, 59)):
+            clock.now = when
+            acc.check_silence()
+        assert len(_records(caplog, logging.WARNING, "no message since")) == 1
+        clock.now = _at(12, 12)
+        acc.check_silence()
+    assert len(_records(caplog, logging.WARNING, "no message since")) == 2
+    assert fake.calls == []
+
+
+def test_new_message_restarts_the_silence_warning_clock(tmp_path, caplog):
+    """AC2: a message clears the throttle; the next warning is ten minutes
+    after it, naming the new last message time."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    clock.now = _at(12, 12)
+    acc.check_silence()
+    assert len(_records(caplog, logging.WARNING, "no message since")) == 1
+    clock.now = _at(12, 12, 30)
+    _deliver(fake, _at(12, 12, 30), 2)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        for when in (_at(12, 14), _at(12, 22)):
+            clock.now = when
+            acc.check_silence()
+        assert _records(caplog, text="no message") == []
+        clock.now = _at(12, 22, 30)
+        acc.check_silence()
+    warnings = _records(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    assert "2026-12-22T12:12:30+00:00" in warnings[0].getMessage()
+
+
+def test_silence_warning_when_no_message_ever_arrived(tmp_path, caplog):
+    """AC3: a collector that never received anything is reported too."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 10)
+        acc.check_silence()
+    warnings = _records(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    assert "since startup" in warnings[0].getMessage()
+    assert TOPIC_ALL in warnings[0].getMessage()
+
+
+def test_backward_clock_step_rearms_silence_timer(tmp_path, caplog):
+    """AC10: a backward clock step re-arms the timers from the new now and
+    still names the true last message time."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 5)
+        acc.check_silence()
+        clock.now = _at(11)
+        acc.check_silence()
+        clock.now = _at(11, 9, 59)
+        acc.check_silence()
+        assert _records(caplog, text="no message") == []
+        clock.now = _at(11, 10)
+        acc.check_silence()
+    warnings = _records(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    assert "2026-12-22T12:00:00+00:00" in warnings[0].getMessage()
+    assert fake.calls == []
+
+
+def test_long_silence_restarts_connection_and_resubscribes(tmp_path, caplog):
+    """AC4 (ticket scenario 2): 30 minutes of silence restarts the
+    connection, logs it, and the fresh connection subscribes again."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 30)
+        acc.check_silence()
+    warnings = _records(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "restarting the connection" in message
+    assert TOPIC_ALL in message
+    assert "0:30:00" in message
+    assert "2026-12-22T12:00:00+00:00" in message
+    assert fake.calls == ["disconnect", "loop_stop", "connect_async", "loop_start"]
+
+    fake.on_connect(fake, None, {}, 0)  # the fresh connection's CONNACK
+    assert fake.subscriptions == [TOPIC_ALL, TOPIC_ALL]
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 30, 1)
+        acc.check_silence()
+    assert _records(caplog, logging.WARNING) == []
+    assert fake.calls == ["disconnect", "loop_stop", "connect_async", "loop_start"]
+
+
+def test_deliberate_restart_disconnect_is_not_logged_as_unexpected(tmp_path, caplog, monkeypatch):
+    """AC4: the restart's own disconnect is not the 'paho will reconnect'
+    warning."""
+    acc, fake = _connected_acc(tmp_path, _FakeClock(_at(12)))
+    monkeypatch.setattr(acc, "_restarting", True)
+    with caplog.at_level(logging.DEBUG, logger=pskr_module.logger.name):
+        fake.on_disconnect(fake, None, {}, 0)
+    assert _records(caplog, text="paho will reconnect") == []
+    assert len(_records(caplog, logging.DEBUG, "silence restart")) == 1
+
+
+def test_restart_disconnect_callback_during_restart_is_debug(tmp_path, caplog):
+    """AC4: a client that fires on_disconnect inside disconnect() (as paho
+    does) logs it at DEBUG during the restart, and at WARNING afterwards."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+
+    def disconnect():
+        fake.calls.append("disconnect")
+        fake.on_disconnect(fake, None, {}, 0)
+
+    fake.disconnect = disconnect
+    with caplog.at_level(logging.DEBUG, logger=pskr_module.logger.name):
+        clock.now = _at(12, 30)
+        acc.check_silence()
+        assert _records(caplog, text="paho will reconnect") == []
+        fake.on_disconnect(fake, None, {}, 0)
+    assert len(_records(caplog, logging.WARNING, "paho will reconnect")) == 1
+
+
+def test_run_forever_warns_and_restarts_on_silence(tmp_path, caplog):
+    """AC5: the run loop drives the watchdog beside the flush timer."""
+    clock = _FakeClock(_at(12))
+    holder: dict[str, PSKReporterAccumulator] = {}
+
+    def fake_sleep(seconds):
+        clock.now = clock.now + dt.timedelta(seconds=seconds)
+        if clock.now >= _at(12, 31):
+            holder["acc"].request_stop()
+
+    acc, fake = _connected_acc(tmp_path, clock, sleep=fake_sleep, flush_interval_s=120)
+    holder["acc"] = acc
+    _deliver(fake, _at(12))
+
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        assert acc.run_forever() == 0
+
+    silence = _records(caplog, logging.WARNING, "no message since")
+    assert len(silence) == 10  # 12:10, 12:12, ... 12:28
+    assert all("2026-12-22T12:00:00+00:00" in r.getMessage() for r in silence)
+    assert all(TOPIC_ALL in r.getMessage() for r in silence)
+    assert len(_records(caplog, logging.WARNING, "restarting the connection")) == 1
+    assert fake.calls[:2] == ["connect_async", "loop_start"]
+    assert fake.calls.count("connect_async") == 2
+    first = fake.calls.index("disconnect")
+    assert fake.calls[first : first + 4] == ["disconnect", "loop_stop", "connect_async", "loop_start"]
+    assert fake.calls[-2:] == ["disconnect", "loop_stop"]
+    assert len(fake.calls) == 8
+
+
+def test_single_band_silence_watchdog_off_by_default(tmp_path, caplog):
+    """AC8: a single band can be legitimately quiet; no watchdog by default."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock, band="20m")
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        for when in (_at(12, 10), _at(13), _at(13, 55)):
+            clock.now = when
+            acc.check_silence()
+        fake.on_subscribe(fake, None, 1, [128], None)
+    assert _records(caplog, logging.WARNING) == []
+    assert fake.calls == []
+    errors = _records(caplog, logging.ERROR)  # scenario 3 applies to a single band too
+    assert len(errors) == 1 and TOPIC_20M in errors[0].getMessage()
+
+
+def test_single_band_silence_watchdog_on_when_explicit(tmp_path, caplog):
+    """AC8: explicit thresholds turn the watchdog on for a single band."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(
+        tmp_path, clock, band="20m", silence_warn_s=600, silence_reconnect_s=1800
+    )
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(12, 10)
+        acc.check_silence()
+        warnings = _records(caplog, logging.WARNING)
+        assert len(warnings) == 1 and TOPIC_20M in warnings[0].getMessage()
+        assert fake.calls == []
+        clock.now = _at(12, 30)
+        acc.check_silence()
+    assert fake.calls == ["disconnect", "loop_stop", "connect_async", "loop_start"]
+    fake.on_connect(fake, None, {}, 0)
+    assert fake.subscriptions == [TOPIC_20M, TOPIC_20M]
+
+
+@pytest.mark.parametrize(
+    "warn, reconnect, ok",
+    [
+        (0, None, False),
+        (-600, None, False),
+        (None, 0, False),
+        (None, -1800, False),
+        (1800, 600, False),
+        (600, 600, False),
+        (None, None, True),
+        (600, 1800, True),
+        (600, None, True),
+        (None, 1800, True),
+    ],
+)
+def test_silence_argument_validation(tmp_path, warn, reconnect, ok):
+    """AC9: each threshold is positive or None; warn stays below restart."""
+    def build():
+        return _acc(tmp_path, _FakeClock(_at(12)), silence_warn_s=warn, silence_reconnect_s=reconnect)
+
+    if ok:
+        build()
+    else:
+        with pytest.raises(ValueError, match="silence_"):
+            build()

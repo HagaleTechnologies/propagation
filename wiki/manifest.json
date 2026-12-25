@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-25T11:18:39Z",
-  "head_commit": "1eff1ab",
+  "generated_at": "2026-12-25T11:32:10Z",
+  "head_commit": "5dc954b",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -515,7 +515,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:6b6000ea9a5e94f79023ee3f713ff2950ed4479a7cff5244ea3c9b08aad0986e",
+      "hash": "sha256:8ca4919199f3a643523e55e8b2cffc07ba43a71ee098e272109ccce0c1119dd0",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [
@@ -531,6 +531,7 @@
         "ARCHITECTURE.md",
         "docs/DECISIONS/0008-live-spaceweather-frame.md",
         "docs/DECISIONS/0010-pskreporter-live-collector-flush.md",
+        "docs/DECISIONS/0015-pskreporter-silence-watchdog.md",
         "docs/wspr-live.md",
         "src/propagation/data/spaceweather.py",
         "src/propagation/data/pskreporter.py"
@@ -538,7 +539,7 @@
       "status": "current",
       "title": "How does the data pipeline work and why is it pluggable?",
       "verified_commit": "825cdcd",
-      "verified_date": "2026-12-24",
+      "verified_date": "2026-12-25",
       "visibility": "private"
     }
   ],
