@@ -151,12 +151,16 @@ class RbnMonthDownload(NamedTuple):
     skipped: list[dt.date]
 
 
-def _download_rbn_month(ym: str, raw_dir: Path) -> RbnMonthDownload:
+def _download_rbn_month(
+    ym: str, raw_dir: Path, record_skipped: list[dt.date] | None = None
+) -> RbnMonthDownload:
     """Per day: a day reversebeacon.net has no archive for (HTTP 404) is a
     real gap, so it is skipped and returned in `skipped`. Any other HTTP
     status (403, 429, 5xx) or a failed transfer raises RbnArchiveError naming
     the day, so two runs of one month cannot silently train on different
-    days. Finished days stay on disk, so a re-run resumes at the failed day."""
+    days. Finished days stay on disk, so a re-run resumes at the failed day.
+    When `record_skipped` is given, each skipped day is also appended to it
+    as soon as it is seen, so a later day's error does not lose it."""
     paths: list[Path] = []
     skipped: list[dt.date] = []
     for date, p in _rbn_month_archive_paths(ym, raw_dir):
@@ -170,6 +174,8 @@ def _download_rbn_month(ym: str, raw_dir: Path) -> RbnMonthDownload:
                 if resp.status_code == 404:
                     print(f"  skipping {p.name}: no RBN archive for {date.isoformat()} (HTTP 404)")
                     skipped.append(date)
+                    if record_skipped is not None:
+                        record_skipped.append(date)
                     continue
                 msg = (
                     f"RBN archive for {date.isoformat()} answered HTTP "
@@ -202,10 +208,9 @@ def _build_rbn_spots_for_month(
     contest day, well under WSPRnet's tens-of-millions-per-month volume), so
     unlike extract_wsprnet_bands this doesn't need a single-pass multi-band
     variant to stay memory-safe. When `skipped` is given, it is extended with
-    each day the archive lacks (HTTP 404)."""
-    month = _download_rbn_month(ym, raw_dir)
-    if skipped is not None:
-        skipped.extend(month.skipped)
+    each day the archive lacks (HTTP 404), including days skipped before a
+    later day's download raises RbnArchiveError."""
+    month = _download_rbn_month(ym, raw_dir, record_skipped=skipped)
     frames = []
     for p in month.paths:
         for band in bands:

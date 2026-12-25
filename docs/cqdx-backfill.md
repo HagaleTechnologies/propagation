@@ -111,7 +111,9 @@ Requirements and behavior:
   (`public.json` / `augmented.json`), including a SHA-256 digest of the
   evaluation cohort's keys and labels for comparing runs. Each report
   carries `rbn_skipped_days`, the sorted ISO dates in the train and eval
-  months with no RBN archive (`[]` when none).
+  months with no RBN archive (`[]` when none). After an RBN download error,
+  it lists the days skipped before the failing day; later days were never
+  requested.
 
 ## Live-run status
 

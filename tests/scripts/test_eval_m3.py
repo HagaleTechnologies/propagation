@@ -293,6 +293,27 @@ def test_build_rbn_spots_for_month_records_skipped_days(tmp_path, monkeypatch):
     assert spots.height == 8
 
 
+def test_build_rbn_spots_for_month_keeps_skipped_days_when_a_later_day_fails(tmp_path, monkeypatch):
+    import eval_m3
+
+    def fake_download(day, path):
+        if day == date(2024, 5, 12):
+            _not_found()
+        if day == date(2024, 5, 20):
+            req = httpx.Request("GET", "https://example.invalid")
+            raise httpx.HTTPStatusError("busy", request=req, response=httpx.Response(503, request=req))
+        with zipfile.ZipFile(path, "w"):
+            pass
+
+    monkeypatch.setattr(eval_m3, "download_rbn_archive", fake_download)
+    skipped: list[date] = []
+    with pytest.raises(RbnArchiveError, match="2024-05-20"):
+        _build_rbn_spots_for_month(
+            "2024-05", ["20m"], tmp_path, resolve_location=_fake_resolver, skipped=skipped
+        )
+    assert skipped == [date(2024, 5, 12)]
+
+
 def test_acceptance_wsprnet_loader_redownloads_after_an_interrupted_download(tmp_path, monkeypatch):
     import eval_m3
 
@@ -980,7 +1001,6 @@ def test_acceptance_loader_normalizes_legacy_pskreporter_dtypes(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-<<<<<<< HEAD
 # PRO-45: the acceptance report lists skipped RBN days; an RBN download error
 # is unverified
 # ---------------------------------------------------------------------------
@@ -1072,7 +1092,9 @@ def test_default_eval_with_rbn_fails_naming_the_day_on_a_server_error(tmp_path, 
     monkeypatch.setattr(m3, "download_rbn_archive", fake_download)
     with pytest.raises(RbnArchiveError, match="2026-03-11"):
         m3.main()
-=======
+
+
+# ---------------------------------------------------------------------------
 # PRO-42: OMNI2 lead-in year and space-weather null shares (ADR 0014)
 # ---------------------------------------------------------------------------
 
@@ -1156,4 +1178,3 @@ def test_acceptance_fetches_the_lead_in_year_and_reports_coverage(tmp_path):
     assert "space weather null share, train h=0h, " in text
     assert "space weather null share, eval h=0h, " in text
     assert "space weather null share, train_augmented h=0h, " in text
->>>>>>> 2fe5ea6273b7db305ec9c7309430b28d7df46bf9

@@ -1,11 +1,6 @@
 {
-<<<<<<< HEAD
-  "generated_at": "2026-12-25T06:35:48Z",
-  "head_commit": "4b7bcba",
-=======
-  "generated_at": "2026-12-24T22:51:44Z",
-  "head_commit": "0fbfdc5",
->>>>>>> 2fe5ea6273b7db305ec9c7309430b28d7df46bf9
+  "generated_at": "2026-12-25T11:18:39Z",
+  "head_commit": "1eff1ab",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
