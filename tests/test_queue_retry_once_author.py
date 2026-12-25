@@ -57,6 +57,7 @@ esac
 """
 
 DISARM = ["pr", "merge", PR, "--repo", REPO, "--disable-auto"]
+REARM = ["pr", "merge", PR, "--repo", REPO, "--auto", "--squash", "--match-head-commit", HEAD_SHA]
 
 
 def _run_retry(
@@ -119,8 +120,7 @@ def test_catalyst_pr_is_rearmed_and_labelled(tmp_path):
         tmp_path, "app/catalyst-cloud-connector", "catalyst-cloud-connector[bot]", []
     )
     _assert_rearmed(proc, state)
-    assert ["pr", "merge", PR, "--repo", REPO, "--auto", "--squash",
-            "--match-head-commit", HEAD_SHA] in calls
+    assert REARM in calls
 
 
 def test_vetted_dependabot_pr_is_rearmed(tmp_path):
