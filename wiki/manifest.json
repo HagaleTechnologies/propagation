@@ -1,11 +1,6 @@
 {
-<<<<<<< HEAD
-  "generated_at": "2026-12-25T17:24:47Z",
-  "head_commit": "7d5619c",
-=======
-  "generated_at": "2026-12-25T11:18:39Z",
-  "head_commit": "1eff1ab",
->>>>>>> cf3ad1bfd9e6e05b55e468546bc46fd6ebfa02c1
+  "generated_at": "2026-12-25T21:17:42Z",
+  "head_commit": "23c9bcd",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -117,7 +112,27 @@
       "visibility": "private"
     },
     {
-<<<<<<< HEAD
+      "hash": "sha256:ccba1ed08b11865e30e2884dfdd3b053152296557f9381b313b07b1712124b8d",
+      "id": "gotcha-archive-downloads",
+      "kind": "gotcha",
+      "links": [
+        "subsystem-data-pipeline"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-archive-downloads.md",
+      "sources": [
+        "src/propagation/data/download.py",
+        "scripts/eval_m3.py",
+        "docs/cqdx-backfill.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when downloading the WSPRnet and RBN archives?",
+      "verified_commit": "4b7bcba",
+      "verified_date": "2026-12-25",
+      "visibility": "private"
+    },
+    {
       "hash": "sha256:35b615231a64e0cb32cf1854a66b8060c64e7f77a0d6423d1b3518ab0278826f",
       "id": "gotcha-bot-author-logins",
       "kind": "gotcha",
@@ -137,25 +152,6 @@
       "status": "current",
       "title": "Why does a bot's login not match `dependabot[bot]` in a gh script?",
       "verified_commit": "2fe5ea6",
-=======
-      "hash": "sha256:ccba1ed08b11865e30e2884dfdd3b053152296557f9381b313b07b1712124b8d",
-      "id": "gotcha-archive-downloads",
-      "kind": "gotcha",
-      "links": [
-        "subsystem-data-pipeline"
-      ],
-      "locked": false,
-      "maintainer": "agent",
-      "path": "pages/gotcha-archive-downloads.md",
-      "sources": [
-        "src/propagation/data/download.py",
-        "scripts/eval_m3.py",
-        "docs/cqdx-backfill.md"
-      ],
-      "status": "current",
-      "title": "What will bite you when downloading the WSPRnet and RBN archives?",
-      "verified_commit": "4b7bcba",
->>>>>>> cf3ad1bfd9e6e05b55e468546bc46fd6ebfa02c1
       "verified_date": "2026-12-25",
       "visibility": "private"
     },
