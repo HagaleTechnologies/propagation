@@ -92,7 +92,11 @@ Requirements and behavior:
 - Acceptance mode always includes RBN. WSPRnet archives download as in the
   default mode; PSKReporter is read from the public accumulator's hourly
   `pskreporter-YYYY-MM-DDTHH.parquet` files
-  (`scripts/run_pskreporter_accumulator.py`).
+  (`scripts/run_pskreporter_accumulator.py`). A day the RBN archive lacks
+  (HTTP 404) is skipped and listed in the report's `rbn_skipped_days`. Any
+  other HTTP status or a dropped connection stops the run as `unverified`
+  (exit 2), and the reason names the day. Re-running resumes at that day,
+  because finished archives stay on disk.
 - The public gate requires the public GBT to score strictly below BOTH
   climatology and P.533 on BOTH Brier and log-loss over the full unsampled
   public label set. A valid comparison that misses a threshold exits 1.
@@ -105,7 +109,9 @@ Requirements and behavior:
   and exits 2.
 - Reports are written atomically per band and mode
   (`public.json` / `augmented.json`), including a SHA-256 digest of the
-  evaluation cohort's keys and labels for comparing runs.
+  evaluation cohort's keys and labels for comparing runs. Each report
+  carries `rbn_skipped_days`, the sorted ISO dates in the train and eval
+  months with no RBN archive (`[]` when none).
 
 ## Live-run status
 
