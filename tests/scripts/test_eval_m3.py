@@ -980,6 +980,7 @@ def test_acceptance_loader_normalizes_legacy_pskreporter_dtypes(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+<<<<<<< HEAD
 # PRO-45: the acceptance report lists skipped RBN days; an RBN download error
 # is unverified
 # ---------------------------------------------------------------------------
@@ -1071,3 +1072,88 @@ def test_default_eval_with_rbn_fails_naming_the_day_on_a_server_error(tmp_path, 
     monkeypatch.setattr(m3, "download_rbn_archive", fake_download)
     with pytest.raises(RbnArchiveError, match="2026-03-11"):
         m3.main()
+=======
+# PRO-42: OMNI2 lead-in year and space-weather null shares (ADR 0014)
+# ---------------------------------------------------------------------------
+
+from propagation.features.matrix import SPACEWEATHER_COLUMNS  # noqa: E402
+
+
+def _omni_recorder():
+    calls = []
+
+    def _fetch(y0, y1, cache_dir):
+        calls.append((y0, y1, cache_dir))
+        return _omni_fixture()
+
+    return calls, _fetch
+
+
+def test_default_eval_fetches_the_lead_in_year_and_writes_coverage(tmp_path, monkeypatch):
+    import contextlib
+
+    m3, data_dir = _setup_default_eval(tmp_path, monkeypatch, horizons=("0", "3"))
+    calls, fetch = _omni_recorder()
+    monkeypatch.setattr(m3, "fetch_omni2_range", fetch)
+    out = _io.StringIO()
+    with pytest.warns(UserWarning, match="fewer than 14"), contextlib.redirect_stdout(out):
+        m3.main()
+
+    assert calls == [(2025, 2026, data_dir / "cache")]
+    text = out.getvalue()
+    for name in ("train", "eval"):
+        for h in ("0", "3"):
+            assert f"space weather null share, {name} h={h}h, " in text
+    path = data_dir / "reports" / "m3" / "spaceweather_coverage.json"
+    block = _json.loads(path.read_text())
+    assert block["omni2_years"] == [2025, 2026]
+    assert [(m["matrix"], m["horizon_hours"]) for m in block["matrices"]] == [
+        ("train", 0.0), ("eval", 0.0), ("train", 3.0), ("eval", 3.0),
+    ]
+    assert f"wrote {path}" in text
+
+
+def _sw_matrix(labels, full_history, omni, horizon_hours):
+    """labels plus the 11 space-weather columns: all 1.0, kp_now null on row 0."""
+    n = labels.height
+    cols = [
+        pl.Series(c, ([None] + [1.0] * (n - 1)) if c == "kp_now" and n else [1.0] * n, dtype=pl.Float64)
+        for c in SPACEWEATHER_COLUMNS
+    ]
+    return labels.with_columns(cols)
+
+
+def test_acceptance_fetches_the_lead_in_year_and_reports_coverage(tmp_path):
+    spot_frames = _spot_frames((*_ACC_TRAIN, *_ACC_EVAL))
+    wspr, rbn, psk = _public_loaders(spot_frames)
+    cqdx_dir = tmp_path / "cqdx"
+    cqdx_dir.mkdir()
+    _private_month_spots(_ACC_TRAIN[0]).write_parquet(cqdx_dir / "cqdx-2026-01-02.parquet")
+    calls, fetch = _omni_recorder()
+    stream = _io.StringIO()
+
+    code = _run_acc(
+        _acc_args(tmp_path), wspr=wspr, rbn=rbn, psk=psk, omni=fetch,
+        cqdx_loader=lambda ym, band: load_cqdx_month(cqdx_dir, ym, band),
+        matrix_builder=_sw_matrix, stderr=stream,
+    )
+    assert code == 0
+
+    assert calls == [(2025, 2026, tmp_path / "data" / "cache")]
+    report_dir = tmp_path / "data" / "reports" / "m3" / "acceptance" / "20m"
+    public = _json.loads((report_dir / "public.json").read_text())
+    sw = public["space_weather"]
+    assert sw["omni2_years"] == [2025, 2026]
+    assert [(m["matrix"], m["horizon_hours"]) for m in sw["matrices"]] == [("train", 0.0), ("eval", 0.0)]
+    train = sw["matrices"][0]
+    assert train["null_share"]["kp_now"] == float(f"{1 / train['rows']:.6g}")
+    assert list(train["null_share"]) == SPACEWEATHER_COLUMNS
+    augmented = _json.loads((report_dir / "augmented.json").read_text())
+    assert [m["matrix"] for m in augmented["space_weather"]["matrices"]] == [
+        "train", "eval", "train_augmented",
+    ]
+    text = stream.getvalue()
+    assert "space weather null share, train h=0h, " in text
+    assert "space weather null share, eval h=0h, " in text
+    assert "space weather null share, train_augmented h=0h, " in text
+>>>>>>> 2fe5ea6273b7db305ec9c7309430b28d7df46bf9

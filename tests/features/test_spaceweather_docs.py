@@ -105,3 +105,16 @@ def test_pre_fix_scores_are_marked_and_unchanged():
     for name, text in places.items():
         assert "PRO-23" in text, name
         assert "0012" in text, name
+
+
+def test_adr_0014_records_the_lead_in_and_cache_rules():
+    """PRO-42 (AC9): ADR 0014 records the lead-in year, the 1 April finality
+    rule and the coverage block; ADR 0012 points to it; the bundle manifest
+    notes document training.space_weather."""
+    adrs = sorted(DECISIONS.glob("0014-*.md"))
+    assert len(adrs) == 1, adrs
+    text = _read(adrs[0])
+    for needle in ("1 April", "omni2_year_range", "omni2_final_from", "space_weather", "presence", "0012"):
+        assert needle in text, needle
+    assert "0014" in _read(DECISIONS / "0012-spaceweather-features-join-on-availability-time.md")
+    assert "training.space_weather" in _read(REPO / "docs" / "SPEC-contract-notes.md")
