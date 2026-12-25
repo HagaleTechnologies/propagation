@@ -11,6 +11,7 @@ written, and a complete file already there is left untouched.
 Callers guard their downloads with `if not path.exists()`; this guarantee is
 what makes that check correct.
 """
+
 from __future__ import annotations
 
 import os
@@ -46,11 +47,14 @@ def download_atomic(
                 prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
             )
             try:
-                # mkstemp creates the file 0600; give it the mode a plain open() would.
-                umask = os.umask(0)
-                os.umask(umask)
-                os.fchmod(fd, 0o666 & ~umask)
+                # fdopen first, so the with block closes the fd on any failure below.
                 with os.fdopen(fd, "wb") as fh:
+                    # mkstemp creates the file 0600; give it the mode a plain open()
+                    # would. os.fchmod is absent on Windows before Python 3.13.
+                    if hasattr(os, "fchmod"):
+                        umask = os.umask(0)
+                        os.umask(umask)
+                        os.fchmod(fh.fileno(), 0o666 & ~umask)
                     for chunk in resp.iter_bytes(chunk_size=_CHUNK_SIZE):
                         fh.write(chunk)
                     fh.flush()

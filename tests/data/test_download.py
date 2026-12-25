@@ -1,4 +1,5 @@
 """PRO-45: download_atomic only ever puts a complete body under the final name."""
+
 import os
 
 import httpx
@@ -67,7 +68,9 @@ def test_download_atomic_leaves_nothing_on_an_http_error_status(tmp_path, status
 
 def test_download_atomic_failure_keeps_an_existing_complete_file(tmp_path):
     dest = tmp_path / "raw" / "a.bin"
-    download_atomic(URL, dest, client=_client(lambda request: httpx.Response(200, content=b"whole")))
+    download_atomic(
+        URL, dest, client=_client(lambda request: httpx.Response(200, content=b"whole"))
+    )
     dropping = _client(
         lambda request: httpx.Response(200, stream=_DroppingStream(2, httpx.ReadError("drop")))
     )
