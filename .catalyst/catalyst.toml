@@ -7,6 +7,10 @@ linear_team = "PRO"
 # environment variables, so none are declared. The vendored ITURHFProp build
 # needs only a C compiler and libm, which the runner image already provides.
 
+# This Python only bootstraps uv (ensure-uv). uv builds the project venv on the
+# exact release in .python-version and downloads it when the image lacks it.
+# The entry stays at the pin's minor release: mise's default attestation check
+# refuses an install of 3.12.3, whose build predates attestations.
 [[environment.toolchains]]
 name = "python"
 version = "3.12"
@@ -18,7 +22,7 @@ run = ["sh", "-lc", "command -v uv >/dev/null 2>&1 || pip install uv"]
 
 [[environment.setup]]
 name = "install-dependencies"
-run = ["uv", "sync"]
+run = ["uv", "sync", "--locked"]
 
 [[environment.setup]]
 name = "build-iturhfprop"

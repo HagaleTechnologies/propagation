@@ -180,11 +180,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No python-version input: setup-uv exports it as UV_PYTHON, which outranks
+      # .python-version in uv. With it absent, uv uses the release pinned in
+      # .python-version (downloading it if the runner lacks it).
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.12"
+      # --locked: a uv.lock that no longer matches pyproject.toml fails here
+      # instead of being silently re-resolved.
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
       - name: Build vendored ITURHFProp
         run: uv run build-p533
       - name: Ruff

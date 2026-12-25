@@ -8,13 +8,16 @@ and everything here must be reproducible from public data sources.
 ## Setup
 
 ```bash
-uv sync
+uv sync --locked
 uv run build-p533   # builds the vendored ITU-R P.533 baseline (baselines/p533/)
 uv run pytest -q
 uv run ruff check .
 ```
 
-Python 3.11+, managed with [uv](https://github.com/astral-sh/uv).
+The package supports Python 3.11+ and is managed with [uv](https://github.com/astral-sh/uv).
+`uv sync --locked` installs exactly `uv.lock` on the release pinned in
+`.python-version`, which is the environment CI tests. After changing
+dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it.
 
 ## Before opening a PR
 
