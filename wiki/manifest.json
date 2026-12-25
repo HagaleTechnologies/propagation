@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T22:51:44Z",
-  "head_commit": "0fbfdc5",
+  "generated_at": "2026-12-25T11:18:39Z",
+  "head_commit": "1eff1ab",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -109,6 +109,27 @@
       "title": "Why is the prediction surface columnar and integer-quantized?",
       "verified_commit": "5c2dac7",
       "verified_date": "2026-07-07",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:ccba1ed08b11865e30e2884dfdd3b053152296557f9381b313b07b1712124b8d",
+      "id": "gotcha-archive-downloads",
+      "kind": "gotcha",
+      "links": [
+        "subsystem-data-pipeline"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-archive-downloads.md",
+      "sources": [
+        "src/propagation/data/download.py",
+        "scripts/eval_m3.py",
+        "docs/cqdx-backfill.md"
+      ],
+      "status": "current",
+      "title": "What will bite you when downloading the WSPRnet and RBN archives?",
+      "verified_commit": "4b7bcba",
+      "verified_date": "2026-12-25",
       "visibility": "private"
     },
     {
@@ -494,13 +515,14 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:f8e8783474d949c1ce5eb9257527534048cae59494546df743a77cf8484a8234",
+      "hash": "sha256:6b6000ea9a5e94f79023ee3f713ff2950ed4479a7cff5244ea3c9b08aad0986e",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [
         "overview",
         "gotcha-open-closed-boundary",
-        "gotcha-wspr-live"
+        "gotcha-wspr-live",
+        "gotcha-archive-downloads"
       ],
       "locked": false,
       "maintainer": "agent",

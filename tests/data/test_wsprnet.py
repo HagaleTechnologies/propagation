@@ -1,10 +1,12 @@
 import gzip
 from pathlib import Path
 
+import httpx
 import pytest
 
 from propagation.data.wsprnet import (
     WSPR_BAND_CODE_TO_BAND,
+    download_wsprnet_archive,
     extract_wsprnet,
     extract_wsprnet_bands,
     parse_wsprnet_row,
@@ -97,3 +99,37 @@ def test_extract_wsprnet_bands_matches_separate_single_band_calls(gz_fixture):
     # n_lines_read counts every line in the archive regardless of band (same
     # semantics as extract_wsprnet's own n_lines_read) -- shared across bands.
     assert combined["20m"].n_lines_read == combined["30m"].n_lines_read == 4
+
+
+class _DroppingStream(httpx.SyncByteStream):
+    """Three 1 MiB chunks, then the connection drops (PRO-45)."""
+
+    def __iter__(self):
+        for _ in range(3):
+            yield b"x" * (1024 * 1024)
+        raise httpx.ReadError("connection dropped")
+
+
+def test_download_wsprnet_archive_drop_mid_body_leaves_no_file(tmp_path):
+    raw = tmp_path / "raw"
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=_DroppingStream()))
+    )
+    with pytest.raises(httpx.ReadError):
+        download_wsprnet_archive(2024, 5, raw / "wsprspots-2024-05.csv.gz", client=client)
+    assert not (raw / "wsprspots-2024-05.csv.gz").exists()
+    assert list(raw.iterdir()) == []
+
+
+def test_download_wsprnet_archive_requests_the_https_archive_url(tmp_path):
+    body = gzip.compress(FIXTURE.read_bytes())
+    urls = []
+
+    def handler(request):
+        urls.append(str(request.url))
+        return httpx.Response(200, content=body)
+
+    dest = tmp_path / "raw" / "wsprspots-2024-05.csv.gz"
+    download_wsprnet_archive(2024, 5, dest, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert urls == ["https://www.wsprnet.org/archive/wsprspots-2024-05.csv.gz"]
+    assert dest.read_bytes() == body
