@@ -10,6 +10,7 @@ import httpx
 import polars as pl
 
 from propagation.data.dedup import dedup_spots
+from propagation.data.download import download_atomic
 from propagation.data.hygiene import is_qualifying_spot
 from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
 
@@ -18,27 +19,17 @@ WSPR_BAND_CODE_TO_BAND: dict[int, str] = {
     14: "20m", 18: "17m", 21: "15m", 24: "12m", 28: "10m", 50: "6m",
 }
 
-WSPRNET_ARCHIVE_URL = "http://www.wsprnet.org/archive/wsprspots-{year:04d}-{month:02d}.csv.gz"
+WSPRNET_ARCHIVE_URL = "https://www.wsprnet.org/archive/wsprspots-{year:04d}-{month:02d}.csv.gz"
 
 
 def download_wsprnet_archive(
     year: int, month: int, dest_path: Path, client: httpx.Client | None = None
 ) -> Path:
-    url = WSPRNET_ARCHIVE_URL.format(year=year, month=month)
-    dest_path = Path(dest_path)
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    owns_client = client is None
-    client = client or httpx.Client(timeout=120.0)
-    try:
-        with client.stream("GET", url, follow_redirects=True) as resp:
-            resp.raise_for_status()
-            with open(dest_path, "wb") as f:
-                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
-                    f.write(chunk)
-    finally:
-        if owns_client:
-            client.close()
-    return dest_path
+    """Download one month's WSPRnet archive. The final name only ever holds a
+    complete archive (see propagation.data.download)."""
+    return download_atomic(
+        WSPRNET_ARCHIVE_URL.format(year=year, month=month), dest_path, client=client
+    )
 
 
 def parse_wsprnet_row(line: str) -> dict | None:

@@ -48,6 +48,7 @@ import httpx
 import polars as pl
 
 from propagation.data.dedup import dedup_spots
+from propagation.data.download import download_atomic
 from propagation.data.geo import latlon_to_grid
 from propagation.data.hygiene import is_qualifying_spot
 from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
@@ -72,21 +73,9 @@ def strip_skimmer_suffix(call: str) -> str:
 def download_rbn_archive(
     date: dt.date, dest_path: Path, client: httpx.Client | None = None
 ) -> Path:
-    url = RBN_ARCHIVE_URL.format(date=date)
-    dest_path = Path(dest_path)
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    owns_client = client is None
-    client = client or httpx.Client(timeout=120.0)
-    try:
-        with client.stream("GET", url, follow_redirects=True) as resp:
-            resp.raise_for_status()
-            with open(dest_path, "wb") as f:
-                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
-                    f.write(chunk)
-    finally:
-        if owns_client:
-            client.close()
-    return dest_path
+    """Download one day's RBN archive. The final name only ever holds a
+    complete archive (see propagation.data.download)."""
+    return download_atomic(RBN_ARCHIVE_URL.format(date=date), dest_path, client=client)
 
 
 def _dxentity_resolver() -> LocationResolver:

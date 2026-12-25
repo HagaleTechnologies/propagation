@@ -1,9 +1,12 @@
+import datetime as dt
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 
 from propagation.data.rbn import (
+    download_rbn_archive,
     extract_rbn,
     parse_rbn_row,
     strip_skimmer_suffix,
@@ -126,3 +129,23 @@ def test_extract_rbn_column_order_matches_schema_regardless_of_qualifying_rows(z
     assert no_rows.n_qualifying == 0
     assert has_rows.spots.columns == list(SPOT_SCHEMA)
     assert no_rows.spots.columns == list(SPOT_SCHEMA)
+
+
+class _DroppingStream(httpx.SyncByteStream):
+    """Two 1 MiB chunks, then the connection drops (PRO-45)."""
+
+    def __iter__(self):
+        for _ in range(2):
+            yield b"x" * (1024 * 1024)
+        raise httpx.ReadError("connection dropped")
+
+
+def test_download_rbn_archive_drop_mid_body_leaves_no_file(tmp_path):
+    raw = tmp_path / "raw"
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=_DroppingStream()))
+    )
+    with pytest.raises(httpx.ReadError):
+        download_rbn_archive(dt.date(2024, 5, 10), raw / "rbn-20240510.zip", client=client)
+    assert not (raw / "rbn-20240510.zip").exists()
+    assert list(raw.iterdir()) == []
