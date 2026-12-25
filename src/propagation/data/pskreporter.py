@@ -47,15 +47,35 @@ Collector behaviour (PRO-26):
   SIGTERM and SIGINT into `request_stop()`; `run_forever` then disconnects,
   writes every buffered spot and returns how many it could not write.
 
+Collector behaviour (PRO-51):
+
+- Silence watchdog. Every MQTT message stamps the injected clock on arrival,
+  and the main loop calls `check_silence` right after the flush timer. After
+  10 minutes with no message (`DEFAULT_SILENCE_WARN_S`) it logs a WARNING that
+  names the last message time and the subscribed topic, at most once per
+  flush interval while the silence lasts. After 30 minutes
+  (`DEFAULT_SILENCE_RECONNECT_S`) it restarts the connection (`disconnect`,
+  `loop_stop`, `connect_async`, `loop_start`) and logs that it did; the fresh
+  connection subscribes again through `on_connect`. A restart can stall the
+  tick for up to about 5 s while paho's connect times out.
+- Thresholds. Both are on by default for the all-band subscription and off by
+  default for a single band, whose feed can be legitimately quiet for hours;
+  pass `silence_warn_s`/`silence_reconnect_s` to turn them on.
+- Refusals. A refused subscription (a failing SUBACK code) is logged at
+  ERROR, and a refused connection (a failing CONNACK code) is logged at ERROR
+  and not subscribed.
+
 A *process* crash still needs external supervision (launchd/systemd) to
 restart the script. That is a deployment concern, matching how
 ARCHITECTURE.md §7 plans launchd for M4's serving/score.py. The reader rules
 and the measured feed lag are in
-docs/DECISIONS/0010-pskreporter-live-collector-flush.md.
+docs/DECISIONS/0010-pskreporter-live-collector-flush.md; the silence watchdog
+is in docs/DECISIONS/0015-pskreporter-silence-watchdog.md.
 """
 from __future__ import annotations
 
 import datetime as dt
+import enum
 import json
 import logging
 import math
@@ -84,14 +104,55 @@ PSKR_MQTT_PORT_TCP = 1883
 DEFAULT_FLUSH_INTERVAL_S = 120.0
 DEFAULT_MAX_BUFFERED_SPOTS = 500_000
 DEFAULT_TICK_S = 1.0
+DEFAULT_SILENCE_WARN_S = 600.0
+DEFAULT_SILENCE_RECONNECT_S = 1800.0
 MAX_AHEAD = dt.timedelta(minutes=10)
 MAX_BEHIND = dt.timedelta(hours=2)
+
+
+class _Default(enum.Enum):
+    """Typed sentinel for "argument not given": `None` already means
+    "disabled" for the silence thresholds."""
+
+    TOKEN = enum.auto()
+
+
+# The silence thresholds' default: `__init__` resolves it per band (on for
+# the all-band '+', off for a single band).
+_SILENCE_DEFAULT = _Default.TOKEN
 
 
 def pskr_topic(band: str = "+") -> str:
     """`band='+'` (default) subscribes to every band; pass a specific band
     (e.g. '20m') to narrow server-side instead of filtering client-side."""
     return f"pskr/filter/v2/{band}/#"
+
+
+def _connect_refused(reason_code: object) -> bool:
+    """True when a CONNACK reason code is a failure. paho VERSION2 passes a
+    `ReasonCode` (with `is_failure`); plain ints (the tests' fakes) count 0 as
+    success. Never raises: an unreadable code counts as success, the
+    behaviour before this check existed."""
+    try:
+        failure = getattr(reason_code, "is_failure", None)
+        if failure is not None:
+            return bool(failure)
+        return isinstance(reason_code, int) and reason_code != 0
+    except Exception:
+        return False
+
+
+def _subscribe_refused(reason_code: object) -> bool:
+    """True when a SUBACK reason code is a failure: a `ReasonCode` with
+    `is_failure`, or a plain int of 0x80 or more (0, 1 and 2 grant a QoS).
+    Never raises."""
+    try:
+        failure = getattr(reason_code, "is_failure", None)
+        if failure is not None:
+            return bool(failure)
+        return isinstance(reason_code, int) and reason_code >= 0x80
+    except Exception:
+        return False
 
 
 def spot_time(payload: object) -> dt.datetime | None:
@@ -218,7 +279,9 @@ class PSKReporterAccumulator:
     and appends under `_lock`. `flush`, `flush_if_due` and `run_forever` run on
     the main thread and hold `_lock` only for dictionary and deque operations,
     never while a file is written. `request_stop` only sets a flag, so a
-    signal handler can call it.
+    signal handler can call it. `check_silence` (PRO-51) runs on the main
+    thread right after `flush_if_due`; the arrival and connection stamps the
+    network thread writes for it are guarded by `_lock` too.
 
     `on_flush` (default: write_hourly_parquet), `client_factory` (a
     paho.mqtt.client.Client-alike), `clock` (returns an aware UTC datetime) and
@@ -238,7 +301,28 @@ class PSKReporterAccumulator:
         max_buffered_spots: int = DEFAULT_MAX_BUFFERED_SPOTS,
         tick_s: float = DEFAULT_TICK_S,
         sleep: Callable[[float], None] = time.sleep,
+        silence_warn_s: float | None | _Default = _SILENCE_DEFAULT,
+        silence_reconnect_s: float | None | _Default = _SILENCE_DEFAULT,
     ) -> None:
+        if isinstance(silence_warn_s, _Default):
+            silence_warn_s = DEFAULT_SILENCE_WARN_S if band == "+" else None
+        if isinstance(silence_reconnect_s, _Default):
+            silence_reconnect_s = DEFAULT_SILENCE_RECONNECT_S if band == "+" else None
+        if silence_warn_s is not None and silence_warn_s <= 0:
+            raise ValueError(f"silence_warn_s must be positive or None, got {silence_warn_s}")
+        if silence_reconnect_s is not None and silence_reconnect_s <= 0:
+            raise ValueError(
+                f"silence_reconnect_s must be positive or None, got {silence_reconnect_s}"
+            )
+        if (
+            silence_warn_s is not None
+            and silence_reconnect_s is not None
+            and silence_warn_s >= silence_reconnect_s
+        ):
+            raise ValueError(
+                f"silence_warn_s ({silence_warn_s}) must be below "
+                f"silence_reconnect_s ({silence_reconnect_s})"
+            )
         if flush_interval_s <= 0:
             raise ValueError(f"flush_interval_s must be positive, got {flush_interval_s}")
         if max_buffered_spots < 1:
@@ -253,8 +337,18 @@ class PSKReporterAccumulator:
         self.max_buffered_spots = max_buffered_spots
         self.tick_s = tick_s
         self._sleep = sleep
+        self._silence_warn = (
+            None if silence_warn_s is None else dt.timedelta(seconds=silence_warn_s)
+        )
+        self._silence_reconnect = (
+            None if silence_reconnect_s is None else dt.timedelta(seconds=silence_reconnect_s)
+        )
 
-        # _lock guards _buffers, _buffered, dropped and _dropped_logged.
+        # _lock guards _buffers, _buffered, dropped and _dropped_logged, and
+        # the silence watchdog's state: _last_message_at, _silent_since,
+        # _activity_at, _last_silence_warn_at, _restarting and _mqtt_connected
+        # (written by paho's network thread, read by the main thread's
+        # check_silence).
         # _flush_lock serializes whole flushes so one hourly file is never
         # written by two flushes at once.
         self._lock = threading.Lock()
@@ -267,11 +361,24 @@ class PSKReporterAccumulator:
         self.flush_results: deque[FlushResult] = deque(maxlen=1000)
         self._last_flush_at = self._clock()
         self._stop_requested = False
+        # Two silence references. The warning counts from _silent_since: the
+        # last message, or construction before any. The restart counts from
+        # _activity_at: the latest of the last message, the last accepted
+        # connect, the last silence restart and construction. A reconnect
+        # that brings no message therefore never hides the warning, but does
+        # defer the next forced restart. Warnings name _last_message_at.
+        self._last_message_at: dt.datetime | None = None
+        self._silent_since = self._last_flush_at
+        self._activity_at = self._last_flush_at
+        self._last_silence_warn_at: dt.datetime | None = None
+        self._restarting = False
+        self._mqtt_connected = False
 
         self._client = (client_factory or self._default_client)()
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
         self._client.on_disconnect = self._on_disconnect
+        self._client.on_subscribe = self._on_subscribe
 
     def _default_client(self) -> mqtt.Client:
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -280,14 +387,62 @@ class PSKReporterAccumulator:
 
     def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
         topic = pskr_topic(self.band)
+        if _connect_refused(reason_code):
+            with self._lock:
+                self._mqtt_connected = False
+            logger.error(
+                "broker refused the connection (reason_code=%s); not subscribing, paho will retry",
+                reason_code,
+            )
+            return
+        with self._lock:
+            self._mqtt_connected = True
+            self._activity_at = self._clock()
         logger.info("connected (reason_code=%s), subscribing to %s", reason_code, topic)
         client.subscribe(topic)
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None) -> None:
-        logger.warning("disconnected (reason_code=%s); paho will reconnect", reason_code)
+        with self._lock:
+            self._mqtt_connected = False
+            restarting = self._restarting
+        if restarting:
+            logger.debug("disconnected (reason_code=%s) for the silence restart", reason_code)
+        else:
+            logger.warning("disconnected (reason_code=%s); paho will reconnect", reason_code)
+
+    def _on_subscribe(self, client, userdata, mid, reason_code_list, properties=None) -> None:
+        """paho's network thread calls this with the broker's SUBACK; nothing
+        may escape it. A refused subscription keeps the connection up, so it
+        is logged at ERROR here (the silence restart retries it)."""
+        try:
+            topic = pskr_topic(self.band)
+            if isinstance(reason_code_list, (list, tuple)):
+                codes = list(reason_code_list)
+            else:
+                codes = [reason_code_list]
+            refused = [code for code in codes if _subscribe_refused(code)]
+            if refused:
+                logger.error(
+                    "broker refused the subscription to %s: %s",
+                    topic,
+                    ", ".join(str(code) for code in refused),
+                )
+            else:
+                logger.info(
+                    "subscribed to %s (%s)", topic, ", ".join(str(code) for code in codes)
+                )
+        except Exception:
+            logger.exception("could not read the subscribe result")
 
     def _on_message(self, client, userdata, msg) -> None:
-        """paho's network thread calls this; nothing may escape it."""
+        """paho's network thread calls this; nothing may escape it. Every
+        message, valid or not, stamps the arrival time for `check_silence`."""
+        now = self._clock()
+        with self._lock:
+            self._last_message_at = now
+            self._silent_since = now
+            self._activity_at = now
+            self._last_silence_warn_at = None
         try:
             payload = json.loads(msg.payload)
         except Exception:
@@ -426,27 +581,120 @@ class PSKReporterAccumulator:
         self._last_flush_at = now
         return self.flush()
 
+    def check_silence(self) -> None:
+        """Warn, or restart the connection, when no message has arrived for a
+        while. When `silence_warn_s` has passed since the last message (or
+        construction, before any) it logs a WARNING naming the last message
+        time and the topic, then at most once per `flush_interval` until a
+        message arrives. When `silence_reconnect_s` has passed since the
+        latest message, accepted connect, silence restart or construction it
+        restarts the connection instead (that tick's warning). A clock that
+        stepped backwards re-arms both timers from now, so an NTP correction
+        cannot stall or spam the watchdog. Does nothing when both thresholds
+        are off."""
+        if self._silence_warn is None and self._silence_reconnect is None:
+            return
+        now = self._clock()
+        topic = pskr_topic(self.band)
+        with self._lock:
+            if now < self._silent_since or now < self._activity_at:
+                self._silent_since = now
+                self._activity_at = now
+                self._last_silence_warn_at = None
+                return
+            silence = now - self._silent_since
+            inactive = now - self._activity_at
+            last_message = self._last_message_at
+            connected = self._mqtt_connected
+            restart = self._silence_reconnect is not None and inactive >= self._silence_reconnect
+            if not restart:
+                if self._silence_warn is None or silence < self._silence_warn:
+                    return
+                last_warn = self._last_silence_warn_at
+                if last_warn is not None and last_warn <= now < last_warn + self.flush_interval:
+                    return
+                self._last_silence_warn_at = now
+        if restart:
+            self._restart_connection(silence, last_message, topic)
+        elif last_message is None:
+            logger.warning(
+                "no message since startup on %s for %s (mqtt connected=%s)",
+                topic,
+                silence,
+                connected,
+            )
+        else:
+            logger.warning(
+                "no message since %s on %s for %s (mqtt connected=%s)",
+                last_message.isoformat(),
+                topic,
+                silence,
+                connected,
+            )
+
+    def _restart_connection(
+        self, silence: dt.timedelta, last_message: dt.datetime | None, topic: str
+    ) -> None:
+        """Tear the client down and start it again on the main thread. Not
+        `reconnect()`: it connects on this thread and raises when the broker
+        is unreachable, and it cannot revive a dead network thread
+        (docs/DECISIONS/0015-pskreporter-silence-watchdog.md). The fresh
+        CONNACK resubscribes through `_on_connect`."""
+        if last_message is None:
+            logger.warning(
+                "no message on %s for %s since startup; restarting the connection", topic, silence
+            )
+        else:
+            logger.warning(
+                "no message on %s for %s (last message %s); restarting the connection",
+                topic,
+                silence,
+                last_message.isoformat(),
+            )
+        with self._lock:
+            self._restarting = True
+        try:
+            self._stop_client("silence restart")
+            try:
+                self._start_client()
+            except Exception:
+                logger.exception("starting the client failed during silence restart")
+        finally:
+            now = self._clock()
+            with self._lock:
+                self._restarting = False
+                self._activity_at = now
+                self._last_silence_warn_at = now
+
+    def _start_client(self) -> None:
+        self._client.connect_async(PSKR_MQTT_HOST, PSKR_MQTT_PORT_TLS)
+        self._client.loop_start()
+
+    def _stop_client(self, during: str) -> None:
+        for step in (self._client.disconnect, self._client.loop_stop):
+            try:
+                step()
+            except Exception:
+                logger.exception("%s failed during %s", getattr(step, "__name__", step), during)
+
     def request_stop(self) -> None:
         """Ask `run_forever` to stop within about one tick. Only sets a flag
         and takes no lock, so it is safe to call from a signal handler."""
         self._stop_requested = True
 
     def run_forever(self) -> int:
-        """Stream until `request_stop()`, flushing on the timer, then
-        disconnect, write everything still buffered and return how many spots
-        could not be written (0 on a clean stop)."""
-        self._client.connect_async(PSKR_MQTT_HOST, PSKR_MQTT_PORT_TLS)
-        self._client.loop_start()
+        """Stream until `request_stop()`, flushing on the timer and checking
+        for silence after each flush check, then disconnect, write everything
+        still buffered and return how many spots could not be written (0 on a
+        clean stop)."""
+        self._start_client()
         try:
             while not self._stop_requested:
                 self._sleep(self.tick_s)
                 self.flush_if_due()
+                self.check_silence()
         finally:
-            for step in (self._client.disconnect, self._client.loop_stop):
-                try:
-                    step()
-                except Exception:
-                    logger.exception("%s failed during shutdown", getattr(step, "__name__", step))
+            self._stop_client("shutdown")
             self.flush()
         left = self.buffered_count()
         if left:
