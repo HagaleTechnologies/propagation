@@ -129,3 +129,93 @@ def test_headline_table_is_unchanged_when_p533_abstains(tmp_path):
     payload = json.loads((tmp_path / "run" / "overall" / "comparison.json").read_text())
     assert payload["shared"]["n_left_out"] == 100
     assert payload["shared"]["left_out_by_model"]["p533"] == 100
+
+
+# --- PRO-42: OMNI2 lead-in year and space-weather null shares (ADR 0014) ---
+
+import json  # noqa: E402
+
+import eval_m2  # noqa: E402
+
+from propagation.features.matrix import SPACEWEATHER_COLUMNS  # noqa: E402
+
+
+def _month_labels(ym: str) -> pl.DataFrame:
+    y, m = (int(x) for x in ym.split("-"))
+    starts = [datetime(y, m, 10, h, 0, tzinfo=timezone.utc) for h in (0, 6, 12)]
+    return pl.DataFrame({
+        "window_start": starts, "tx_field": ["EM"] * 3, "rx_field": ["PM"] * 3,
+        "band": ["20m"] * 3, "open": [1, 0, 1],
+    }, schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+
+
+def _sw_stub(labels, full_history=None, omni=None, horizon_hours=0.0):
+    n = labels.height
+    return labels.with_columns(
+        pl.Series(c, ([None] + [1.0] * (n - 1)) if c == "dst_now" and n else [1.0] * n, dtype=pl.Float64)
+        for c in SPACEWEATHER_COLUMNS
+    )
+
+
+class _FitModel:
+    model_id = "fake"
+
+    def __init__(self, *a, **k):
+        pass
+
+    def fit(self, *_):
+        return self
+
+    def predict(self, labels):
+        return labels.with_columns(pl.lit(0.5).cast(pl.Float64).alias("p_open"))
+
+
+def test_main_fetches_the_lead_in_year_and_writes_coverage(tmp_path, monkeypatch, capsys):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for ym in ("2024-01", "2024-05"):
+        (raw / f"wsprspots-{ym}.csv.gz").write_bytes(b"")
+
+    def _no_download(*a, **k):
+        raise AssertionError("network access attempted")
+
+    calls = []
+
+    def _fetch(y0, y1, cache_dir):
+        calls.append((y0, y1, cache_dir))
+        return pl.DataFrame()
+
+    monkeypatch.setattr(eval_m2, "download_wsprnet_archive", _no_download)
+    monkeypatch.setattr(
+        eval_m2, "_build_labels_for_months",
+        lambda archives, band: pl.concat([_month_labels(ym) for ym in archives]),
+    )
+    monkeypatch.setattr(eval_m2, "fetch_omni2_range", _fetch)
+    monkeypatch.setattr(eval_m2, "build_feature_matrix", _sw_stub)
+    monkeypatch.setattr(
+        eval_m2, "fetch_definitive_kp",
+        lambda cache_dir: pl.DataFrame(schema={"block_start": pl.Datetime("us", "UTC"), "kp": pl.Float64}),
+    )
+    monkeypatch.setattr(eval_m2, "tag_storm_windows", lambda matrix, kp: matrix)
+    monkeypatch.setattr(eval_m2, "ClimatologyModel", _FitModel)
+    monkeypatch.setattr(eval_m2, "GBTModel", _FitModel)
+    monkeypatch.setattr(eval_m2, "P533Model", _FitModel)
+    monkeypatch.setattr(eval_m2, "ssn_by_month", lambda months, cache_dir: {})
+    monkeypatch.setattr(eval_m2, "write_three_model_slice_reports", lambda models, labels, out_dir: {})
+    monkeypatch.setattr("sys.argv", [
+        "eval_m2.py", "--train-months", "2024-01", "--eval-months", "2024-05",
+        "--data-dir", str(tmp_path),
+    ])
+
+    eval_m2.main()
+
+    assert calls == [(2023, 2024, tmp_path / "cache")]
+    out = capsys.readouterr().out
+    assert "space weather null share, train h=0h, 3 rows: " in out
+    assert "space weather null share, eval h=0h, 3 rows: " in out
+    path = tmp_path / "reports" / "m2" / "spaceweather_coverage.json"
+    block = json.loads(path.read_text())
+    assert block["omni2_years"] == [2023, 2024]
+    assert [m["matrix"] for m in block["matrices"]] == ["train", "eval"]
+    assert block["matrices"][0]["null_share"]["dst_now"] == 0.333333
+    assert f"wrote {path}" in out

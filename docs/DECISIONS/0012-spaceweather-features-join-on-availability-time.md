@@ -95,7 +95,8 @@ feature) and `tests/test_leakage.py::test_spaceweather_value_is_used_from_period
 - Eval and training scripts fetch OMNI2 for the train/eval years only, so
   the first hour (hourly means), 3 h 05 min (Kp) and 24 h 05 min (F10.7) of
   a fetched range are now null. LightGBM accepts nulls; fetching the
-  previous year is left to the re-run.
+  previous year is left to the re-run. PRO-42 now fetches it in every
+  training and evaluation script (ADR 0014).
 - QA check 7's Kp buckets now use the last finished block. No code change.
 - Live F10.7 for day D exists from about 20:50 UTC but is used from D+1
   00:05, the same as in training.

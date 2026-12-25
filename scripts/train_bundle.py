@@ -20,6 +20,12 @@ Usage:
     run. Monthly WSPRnet archives are read from <data-dir>/raw and downloaded
     when missing, as the evaluation scripts do; OMNI2 comes from
     <data-dir>/cache.
+
+    OMNI2 is read from the year before the earliest training month, a cached
+    year that has not settled (copy downloaded before 1 April of the next
+    year) is downloaded again, and each horizon's space-weather null shares
+    are printed and stored in the manifest's training.space_weather
+    (docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md).
 """
 from __future__ import annotations
 
@@ -33,8 +39,9 @@ from pathlib import Path
 import polars as pl
 
 from propagation.data.schema import SUPPORTED_BANDS
-from propagation.data.spaceweather import fetch_omni2_range
+from propagation.data.spaceweather import fetch_omni2_range, omni2_year_range
 from propagation.data.wsprnet import download_wsprnet_archive, extract_wsprnet_bands
+from propagation.features.coverage import format_coverage, space_weather_block, spaceweather_coverage
 from propagation.features.history import BAND_ORDER
 from propagation.features.labels import build_labels
 from propagation.features.matrix import build_feature_matrix
@@ -210,17 +217,20 @@ def main(argv: list[str] | None = None) -> int:
             f"{train_end.isoformat()}; the bundle records trained_through {trained_through.isoformat()}."
         )
 
-    years = sorted({int(ym.split("-")[0]) for ym in args.train_months})
-    omni = fetch_omni2_range(years[0], years[-1], cache_dir=args.data_dir / "cache")
+    omni_years = omni2_year_range(args.train_months)
+    omni = fetch_omni2_range(*omni_years, cache_dir=args.data_dir / "cache")
     omni = omni.filter(pl.col("time") < cutoff)
 
     confidence = ConfidenceTiers.from_labels(labels)
 
     models: dict[int, GBTModel] = {}
+    coverage: list[dict] = []
     for h_s in horizons_s:
         matrix = build_feature_matrix(
             labels, full_history=labels, omni=omni, horizon_hours=h_s / 3600
         ).with_columns(pl.lit(1.0).alias("sample_weight"))
+        coverage.append(spaceweather_coverage(matrix, "train", h_s / 3600))
+        print(format_coverage(coverage[-1]))
         model = GBTModel().fit(matrix)
         del matrix
         models[h_s] = model
@@ -242,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
             "requested_end_date": train_end.isoformat(),
             "n_label_rows": labels.height,
             "n_spots_by_source": n_spots_by_source,
+            "space_weather": space_weather_block(omni_years, coverage),
         },
     )
     try:

@@ -21,11 +21,31 @@ Stamps are period starts, not availability times: both sources stamp each
 row at the start of its hour, repeat Kp over its 3-hour block and F10.7 over
 its UTC day. Features use a value only from its period end plus 5 minutes
 (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md).
+
+OMNI2 cache (docs/DECISIONS/0014-omni2-lead-in-year-and-cache-finality.md):
+one file per year, `<data-dir>/cache/omni2_<year>.dat`. NASA pre-allocates
+each year file at full length and fills the unmeasured tail with fill
+values, so a stale copy nulls the newest rows instead of shortening the
+frame. A cached year therefore counts as final only in a copy downloaded on
+or after 1 April of the following year (`omni2_final_from`, read from the
+file's mtime); any older copy is downloaded again on every fetch. Copy cache
+files with `cp -p` (a plain `cp` resets the mtime and can make a stale copy
+look final), or delete one to force a download. A download is parsed before
+it is written and is written through a temporary file and `os.replace`, so
+the cache never holds a partial or non-OMNI2 file. When a refresh fails and
+a readable cached copy exists, the fetch warns on stderr and uses that copy.
+Callers fetch `omni2_year_range(months)`, which starts one year before the
+earliest label month so the lags, as-of tolerances and 27-day F10.7 mean of
+the first windows read the previous December.
 """
 from __future__ import annotations
 
 import json
 import math
+import os
+import re
+import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -93,19 +113,105 @@ def _parse_omni2(text: str, year: int) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=SPACEWEATHER_SCHEMA, orient="row")
 
 
+_MONTH_RE = re.compile(r"\d{4}-\d{2}")
+
+
+def omni2_year_range(months: Iterable[str]) -> tuple[int, int]:
+    """The inclusive OMNI2 year range for label months in YYYY-MM form: from
+    the year before the earliest month through the year of the latest. The
+    lead-in year feeds the Kp lags, as-of tolerances and 27-day F10.7 mean of
+    the first windows (ADR 0014). Raises ValueError for no months or a month
+    not in YYYY-MM form."""
+    years = []
+    for ym in months:
+        if not isinstance(ym, str) or not _MONTH_RE.fullmatch(ym):
+            raise ValueError(f"month {ym!r} is not in YYYY-MM form")
+        years.append(int(ym[:4]))
+    if not years:
+        raise ValueError("omni2_year_range needs at least one month")
+    return min(years) - 1, max(years)
+
+
+def omni2_final_from(year: int) -> datetime:
+    """The first download time at which a cached copy of `year` counts as
+    final: 1 April of the following year, 00:00 UTC (ADR 0014)."""
+    return datetime(year + 1, 4, 1, tzinfo=timezone.utc)
+
+
+def _download_omni2_year(year: int, cache: Path) -> pl.DataFrame:
+    """Download one year, parse it, and only then write it to `cache` through
+    a temporary file in the same directory and os.replace. Raises ValueError
+    for a body that is not an OMNI2 year file; nothing is written then."""
+    resp = httpx.get(OMNI2_URL.format(year=year), timeout=60, follow_redirects=True)
+    resp.raise_for_status()
+    text = resp.text
+    try:
+        frame = _parse_omni2(text, year)
+    except (ValueError, IndexError) as exc:
+        raise ValueError(f"{cache.name} download is not an OMNI2 year file ({_one_line(exc)})") from exc
+    if frame.height == 0:
+        raise ValueError(f"{cache.name} download is not an OMNI2 year file (no rows)")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=cache.parent, prefix=f".{cache.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, cache)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return frame
+
+
 def fetch_omni2_year(year: int, cache_dir: Path) -> pl.DataFrame:
+    """One OMNI2 year, from `<cache_dir>/omni2_<year>.dat` when that copy is
+    final (downloaded on or after `omni2_final_from(year)`) and parses, else
+    downloaded again. Prints one stdout line per download, naming the reason.
+    When the download fails (network or HTTP error, or a body that is not an
+    OMNI2 year file) and a readable cached copy exists, prints a warning on
+    stderr and returns that copy; with no cached copy, the error propagates."""
     cache = Path(cache_dir) / f"omni2_{year}.dat"
-    if not cache.exists():
-        resp = httpx.get(OMNI2_URL.format(year=year), timeout=60, follow_redirects=True)
-        resp.raise_for_status()
-        cache_dir_p = Path(cache_dir)
-        cache_dir_p.mkdir(parents=True, exist_ok=True)
-        cache.write_text(resp.text)
-    return _parse_omni2(cache.read_text(), year)
+    final_from = omni2_final_from(year)
+    cached_at: datetime | None = None
+    if cache.exists():
+        cached_at = datetime.fromtimestamp(cache.stat().st_mtime, tz=timezone.utc)
+    if cached_at is None:
+        why = "not cached"
+    elif cached_at < final_from:
+        why = (
+            f"cached copy from {cached_at:%Y-%m-%d}; {year} counts as final only in a copy "
+            f"downloaded from {final_from:%Y-%m-%d}"
+        )
+    else:
+        try:
+            return _parse_omni2(cache.read_text(encoding="utf-8"), year)
+        except (ValueError, IndexError):
+            why, cached_at = "cached copy does not parse", None
+    again = " again" if cache.exists() else ""
+    print(f"downloading {cache.name}{again} ({why})...")
+    try:
+        return _download_omni2_year(year, cache)
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        if cached_at is None:
+            raise
+        try:
+            frame = _parse_omni2(cache.read_text(encoding="utf-8"), year)
+        except (OSError, ValueError, IndexError) as parse_exc:
+            # No readable cached copy either: the download error propagates,
+            # as when nothing was cached.
+            raise exc from parse_exc
+        print(
+            f"Warning: could not download {cache.name} ({_one_line(exc)}); "
+            f"using the cached copy from {cached_at:%Y-%m-%d}.",
+            file=sys.stderr,
+        )
+        return frame
 
 
 def fetch_omni2_range(start_year: int, end_year: int, cache_dir: Path) -> pl.DataFrame:
-    """Inclusive of both start_year and end_year."""
+    """Inclusive of both start_year and end_year. Callers pass
+    `omni2_year_range(months)` for their label months (ADR 0014)."""
     frames = [fetch_omni2_year(y, cache_dir) for y in range(start_year, end_year + 1)]
     return pl.concat(frames)
 
