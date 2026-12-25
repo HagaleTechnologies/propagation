@@ -18,6 +18,7 @@ links:
   - overview
   - gotcha-open-closed-boundary
   - gotcha-wspr-live
+  - gotcha-archive-downloads
 ---
 The data pipeline converts heterogeneous amateur-radio spot archives from
 multiple public sources (plus one optional private accelerant) into a unified
@@ -49,6 +50,9 @@ ARCHITECTURE.md §3.1 for the full schema table.
   rows mapped exactly as the archive maps them. Not a training source.
   Operator page docs/wspr-live.md; traps in [[gotcha-wspr-live]]
 - `extract-rbn` — RBN daily CSV zip archives (public, 2009–present)
+- Both archive downloaders write through
+  `propagation.data.download.download_atomic`, so a file under its final
+  name is complete; traps in [[gotcha-archive-downloads]]
 - `extract-pskreporter` — live MQTT subscriber, accumulates going forward;
   writes each UTC hour's file on a 2-minute timer by atomic replace (reader
   rules in docs/DECISIONS/0010-pskreporter-live-collector-flush.md)

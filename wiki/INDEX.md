@@ -7,7 +7,11 @@
 - [Why does this repo use monitor-normalized negative sampling?](pages/decision-monitor-normalized-negatives.md) — A spot proves a path was open; the absence of a spot proves almost nothing —
 - [Why is ITURHFProp vendored here rather than calling cqdx's P.533 sidecar?](pages/decision-p533-baseline.md) — The P.533 baseline is implemented by vendoring the ITU's public ITURHFProp C
 - [Why is the prediction surface columnar and integer-quantized?](pages/decision-prediction-contract.md) — The prediction surface contract (v1) uses columnar parallel arrays (not
+<<<<<<< HEAD
 - [Why does a bot's login not match `dependabot[bot]` in a gh script?](pages/gotcha-bot-author-logins.md) — GitHub spells a GitHub App bot's login three different ways, depending on
+=======
+- [What will bite you when downloading the WSPRnet and RBN archives?](pages/gotcha-archive-downloads.md) — Traps behind the monthly WSPRnet and daily RBN archive downloads in
+>>>>>>> cf3ad1bfd9e6e05b55e468546bc46fd6ebfa02c1
 - [What will bite you about the Codex gate and Dependabot PRs?](pages/gotcha-codex-gate-and-dependabot.md) — The required check `Codex review clean (gate before expensive downstream
 - [What will bite you about evaluation (blocked CV, full label set)?](pages/gotcha-eval-rules.md) — Three eval rules will produce silently invalid results if violated: (1) random
 - [What will bite you about training LightGBM from Parquet batches within a memory limit?](pages/gotcha-gbt-batch-loading.md) — Traps found while adding `GBTModel.fit(parquet_paths=[...])` (PRO-32). The

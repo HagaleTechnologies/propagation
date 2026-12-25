@@ -1,3 +1,5 @@
+import gzip as _gzip_mod
+import io as _io_mod
 import sys
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -10,6 +12,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
 from eval_m3 import (  # noqa: E402
     BAND_GROUPS,
+    RbnArchiveError,
+    _acceptance_wsprnet_loader,
     _band_group,
     _build_rbn_spots_for_month,
     _download_rbn_month,
@@ -18,7 +22,9 @@ from eval_m3 import (  # noqa: E402
     enforce_blocked_cv_gap,
     write_band_group_reports,
 )
+from propagation.data.rbn import download_rbn_archive as real_download_rbn_archive  # noqa: E402
 from propagation.data.schema import SPOT_SCHEMA  # noqa: E402
+from propagation.data.wsprnet import download_wsprnet_archive as real_download_wsprnet_archive  # noqa: E402
 
 RBN_FIXTURE = Path(__file__).parent.parent / "fixtures" / "rbn_sample.csv"
 
@@ -136,9 +142,10 @@ def test_download_rbn_month_skips_files_that_already_exist(tmp_path, monkeypatch
     for _date, p in _rbn_month_archive_paths("2024-05", tmp_path):
         with zipfile.ZipFile(p, "w"):
             pass
-    paths = _download_rbn_month("2024-05", tmp_path)
-    assert len(paths) == 31  # May has 31 days
-    assert all(p.exists() for p in paths)
+    result = _download_rbn_month("2024-05", tmp_path)
+    assert len(result.paths) == 31  # May has 31 days
+    assert all(p.exists() for p in result.paths)
+    assert result.skipped == []
 
 
 def _not_found(*_args, **_kwargs):
@@ -151,8 +158,9 @@ def test_download_rbn_month_skips_a_day_with_no_archive_rather_than_aborting(tmp
     import eval_m3
 
     monkeypatch.setattr(eval_m3, "download_rbn_archive", _not_found)
-    paths = _download_rbn_month("2024-01", tmp_path)
-    assert paths == []  # every day 404s -- skipped, not raised
+    result = _download_rbn_month("2024-01", tmp_path)
+    assert result.paths == []  # every day 404s -- skipped, not raised
+    assert result.skipped == [date(2024, 1, d) for d in range(1, 32)]
 
 
 def test_build_rbn_spots_for_month_aggregates_across_days_and_filters_band(tmp_path, monkeypatch):
@@ -178,6 +186,160 @@ def test_build_rbn_spots_for_month_empty_when_no_archives_available(tmp_path, mo
     spots = _build_rbn_spots_for_month("2024-01", ["20m"], tmp_path, resolve_location=_fake_resolver)
     assert spots.height == 0
     assert spots.schema == pl.DataFrame(schema=SPOT_SCHEMA).schema
+
+
+# ---------------------------------------------------------------------------
+# PRO-45: only a 404 skips an RBN day; anything else fails naming the day
+# ---------------------------------------------------------------------------
+
+
+def _small_zip() -> bytes:
+    buf = _io_mod.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("day.csv", "")
+    return buf.getvalue()
+
+
+class _DroppingStream(httpx.SyncByteStream):
+    """Yields `head`, then the connection drops."""
+
+    def __init__(self, head: bytes):
+        self._head = head
+
+    def __iter__(self):
+        yield self._head
+        raise httpx.ReadError("connection dropped")
+
+
+def _rbn_mock(monkeypatch, bad_day: str, bad_response):
+    """Route eval_m3's RBN downloads through MockTransport. `bad_day` (the
+    last URL segment, e.g. "20240511.zip") gets `bad_response()`; every other
+    day gets a small valid zip. Returns the list of requested segments."""
+    import eval_m3
+
+    requested = []
+    body = _small_zip()
+
+    def handler(request):
+        segment = request.url.path.rsplit("/", 1)[-1]
+        requested.append(segment)
+        if segment == bad_day:
+            return bad_response()
+        return httpx.Response(200, content=body)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        eval_m3, "download_rbn_archive", lambda d, p: real_download_rbn_archive(d, p, client=client)
+    )
+    return requested
+
+
+@pytest.mark.parametrize("status", [403, 429, 500, 503])
+def test_download_rbn_month_fails_naming_the_day_on_a_non_404_status(tmp_path, monkeypatch, status):
+    headers = {"Retry-After": "120"} if status == 503 else {}
+    requested = _rbn_mock(
+        monkeypatch, "20240511.zip", lambda: httpx.Response(status, headers=headers, content=b"busy")
+    )
+    with pytest.raises(RbnArchiveError) as excinfo:
+        _download_rbn_month("2024-05", tmp_path)
+    message = str(excinfo.value)
+    assert "2024-05-11" in message
+    assert str(status) in message
+    if status == 503:
+        assert "Retry-After: 120" in message
+    assert isinstance(excinfo.value.__cause__, httpx.HTTPStatusError)
+    for day in range(1, 11):
+        assert (tmp_path / f"rbn-202405{day:02d}.zip").exists()
+    assert not (tmp_path / "rbn-20240511.zip").exists()
+    assert requested[-1] == "20240511.zip"
+    assert len(requested) == 11  # no request for days 12 to 31
+
+
+def test_download_rbn_month_fails_naming_the_day_on_a_dropped_connection(tmp_path, monkeypatch):
+    _rbn_mock(
+        monkeypatch, "20240511.zip",
+        lambda: httpx.Response(200, stream=_DroppingStream(b"x" * (1024 * 1024))),
+    )
+    with pytest.raises(RbnArchiveError) as excinfo:
+        _download_rbn_month("2024-05", tmp_path)
+    assert "2024-05-11" in str(excinfo.value)
+    assert isinstance(excinfo.value.__cause__, httpx.ReadError)
+    assert not (tmp_path / "rbn-20240511.zip").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
+
+
+def test_download_rbn_month_skips_and_records_a_day_the_archive_lacks(tmp_path, monkeypatch):
+    _rbn_mock(monkeypatch, "20240512.zip", lambda: httpx.Response(404, content=b"not found"))
+    result = _download_rbn_month("2024-05", tmp_path)
+    assert result.skipped == [date(2024, 5, 12)]
+    assert len(result.paths) == 30
+    assert tmp_path / "rbn-20240512.zip" not in result.paths
+
+
+def test_build_rbn_spots_for_month_records_skipped_days(tmp_path, monkeypatch):
+    import eval_m3
+
+    for day in (1, 2):
+        zip_path = tmp_path / f"rbn-202401{day:02d}.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr(f"202401{day:02d}.csv", RBN_FIXTURE.read_text())
+    monkeypatch.setattr(eval_m3, "download_rbn_archive", _not_found)  # remaining days 404
+
+    skipped: list[date] = []
+    spots = _build_rbn_spots_for_month(
+        "2024-01", ["20m"], tmp_path, resolve_location=_fake_resolver, skipped=skipped
+    )
+    assert skipped == [date(2024, 1, d) for d in range(3, 32)]
+    assert spots.height == 8
+
+
+def test_build_rbn_spots_for_month_keeps_skipped_days_when_a_later_day_fails(tmp_path, monkeypatch):
+    import eval_m3
+
+    def fake_download(day, path):
+        if day == date(2024, 5, 12):
+            _not_found()
+        if day == date(2024, 5, 20):
+            req = httpx.Request("GET", "https://example.invalid")
+            raise httpx.HTTPStatusError("busy", request=req, response=httpx.Response(503, request=req))
+        with zipfile.ZipFile(path, "w"):
+            pass
+
+    monkeypatch.setattr(eval_m3, "download_rbn_archive", fake_download)
+    skipped: list[date] = []
+    with pytest.raises(RbnArchiveError, match="2024-05-20"):
+        _build_rbn_spots_for_month(
+            "2024-05", ["20m"], tmp_path, resolve_location=_fake_resolver, skipped=skipped
+        )
+    assert skipped == [date(2024, 5, 12)]
+
+
+def test_acceptance_wsprnet_loader_redownloads_after_an_interrupted_download(tmp_path, monkeypatch):
+    import eval_m3
+
+    body = _gzip_mod.compress((Path(__file__).parent.parent / "fixtures" / "wspr_sample.csv").read_bytes())
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(200, stream=_DroppingStream(body[: len(body) // 2]))
+        return httpx.Response(200, content=body)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        eval_m3, "download_wsprnet_archive",
+        lambda y, m, p: real_download_wsprnet_archive(y, m, p, client=client),
+    )
+    raw = tmp_path / "raw"
+    loader = _acceptance_wsprnet_loader(raw)
+    with pytest.raises(httpx.ReadError):
+        loader("2024-05", "20m")
+    assert not (raw / "wsprspots-2024-05.csv.gz").exists()
+
+    spots = loader("2024-05", "20m")
+    assert spots.height > 0
+    assert len(calls) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -319,11 +481,12 @@ def _public_loaders(spot_frames):
 
 def _run_acc(args, *, wspr, rbn, psk, kp=None, omni=None, clim=None, gbt=None, p533=None,
              cqdx_loader=None, labels_builder=build_acceptance_labels,
-             matrix_builder=_identity_matrix, stderr=None):
+             matrix_builder=_identity_matrix, stderr=None, rbn_skipped_days=None):
     return run_acceptance(
         args,
         wsprnet_loader=wspr,
         rbn_loader=rbn,
+        rbn_skipped_days=rbn_skipped_days,
         pskreporter_loader=psk,
         cqdx_loader=cqdx_loader,
         kp_fetch=kp or (lambda cache_dir: _kp_fixture()),
@@ -381,6 +544,7 @@ def test_public_acceptance_uses_only_public_sources(tmp_path, monkeypatch):
 
     report = _json.loads((tmp_path / "data" / "reports" / "m3" / "acceptance" / "20m" / "public.json").read_text())
     assert report["status"] == "pass" and report["cqdx_comparison"] is None
+    assert report["rbn_skipped_days"] == []
     for split in ("train", "eval"):
         assert report["public_spots"][split]["cqdx"] == 0
         for source in ("wsprnet", "rbn", "pskreporter"):
@@ -834,6 +998,100 @@ def test_acceptance_loader_normalizes_legacy_pskreporter_dtypes(tmp_path):
     frame.drop("dx_field", "de_field").write_parquet(broken_dir / "pskreporter-2026-01-02T00.parquet")
     with pytest.raises(ValueError, match="missing shared-schema columns"):
         load_pskreporter_month(broken_dir, "2026-01", "20m")
+
+
+# ---------------------------------------------------------------------------
+# PRO-45: the acceptance report lists skipped RBN days; an RBN download error
+# is unverified
+# ---------------------------------------------------------------------------
+
+
+def test_acceptance_report_lists_skipped_rbn_days(tmp_path):
+    spot_frames = _spot_frames((*_ACC_TRAIN, *_ACC_EVAL))
+    wspr, rbn_base, psk = _public_loaders(spot_frames)
+    cqdx_dir = tmp_path / "cqdx"
+    cqdx_dir.mkdir()
+    _private_month_spots(_ACC_TRAIN[0]).write_parquet(cqdx_dir / "cqdx-2026-01-02.parquet")
+    skipped: list[date] = []
+
+    def rbn(ym, band):
+        if ym == "2026-03":
+            skipped.append(date(2026, 3, 12))
+        return rbn_base(ym, band)
+
+    code = _run_acc(
+        _acc_args(tmp_path), wspr=wspr, rbn=rbn, psk=psk,
+        cqdx_loader=lambda ym, band: load_cqdx_month(cqdx_dir, ym, band),
+        rbn_skipped_days=skipped,
+    )
+    assert code == 0
+    report_dir = tmp_path / "data" / "reports" / "m3" / "acceptance" / "20m"
+    public = _json.loads((report_dir / "public.json").read_text())
+    augmented = _json.loads((report_dir / "augmented.json").read_text())
+    assert public["rbn_skipped_days"] == ["2026-03-12"]
+    assert augmented["rbn_skipped_days"] == ["2026-03-12"]
+
+
+def test_acceptance_rbn_download_failure_is_unverified_and_names_the_day(tmp_path):
+    spot_frames = _spot_frames((*_ACC_TRAIN, *_ACC_EVAL))
+    wspr, rbn_base, psk = _public_loaders(spot_frames)
+    skipped: list[date] = []
+
+    def rbn(ym, band):
+        if ym == "2026-01":
+            skipped.append(date(2026, 1, 5))
+        if ym == "2026-03":
+            raise RbnArchiveError(
+                "RBN archive for 2026-03-11 answered HTTP 503 Service Unavailable "
+                "(https://data.reversebeacon.net/rbn_history/20260311.zip)"
+            )
+        return rbn_base(ym, band)
+
+    code = _run_acc(_acc_args(tmp_path), wspr=wspr, rbn=rbn, psk=psk, rbn_skipped_days=skipped)
+    assert code == 2
+    report = _json.loads((tmp_path / "data" / "reports" / "m3" / "acceptance" / "20m" / "public.json").read_text())
+    assert report["status"] == "unverified"
+    assert report["reason"].startswith("Public input download failed: ")
+    assert "2026-03-11" in report["reason"]
+    assert report["rbn_skipped_days"] == ["2026-01-05"]
+
+
+def test_acceptance_main_passes_the_rbn_loaders_skipped_days_to_the_report(tmp_path, monkeypatch):
+    import eval_m3
+
+    monkeypatch.setattr(eval_m3, "download_rbn_archive", _not_found)
+    seen = {}
+
+    def fake_run_acceptance(args, **kw):
+        kw["rbn_loader"]("2024-05", "20m")
+        seen["skipped"] = list(kw["rbn_skipped_days"])
+        return 0
+
+    monkeypatch.setattr(eval_m3, "run_acceptance", fake_run_acceptance)
+    monkeypatch.setattr("sys.argv", [
+        "eval_m3.py", "--bands", "20m", "--horizons", "0",
+        "--train-months", "2024-04", "--eval-months", "2024-05",
+        "--data-dir", str(tmp_path), "--acceptance-pskreporter-dir", str(tmp_path / "psk"),
+    ])
+    with pytest.raises(SystemExit) as excinfo:
+        eval_m3.main()
+    assert excinfo.value.code == 0
+    assert seen["skipped"] == [date(2024, 5, d) for d in range(1, 32)]
+
+
+def test_default_eval_with_rbn_fails_naming_the_day_on_a_server_error(tmp_path, monkeypatch):
+    m3, _data_dir = _setup_default_eval(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--include-rbn"])
+
+    def fake_download(day, path):
+        status = 503 if day == date(2026, 3, 11) else 404
+        req = httpx.Request("GET", "https://example.invalid")
+        resp = httpx.Response(status, request=req)
+        raise httpx.HTTPStatusError("server answered", request=req, response=resp)
+
+    monkeypatch.setattr(m3, "download_rbn_archive", fake_download)
+    with pytest.raises(RbnArchiveError, match="2026-03-11"):
+        m3.main()
 
 
 # ---------------------------------------------------------------------------
