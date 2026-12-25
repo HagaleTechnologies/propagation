@@ -260,7 +260,11 @@ MERGE_TOKEN="$GH_TOKEN"
 # this retry, bypassing the same trust predicate auto-merge-trigger.yml enforces at
 # every other admission point. thagale and catalyst-cloud-connector[bot] need no label
 # check (matches auto-merge-trigger.yml's own is_trusted_author()).
-pr_author=$(GH_TOKEN="$READ_TOKEN" gh pr view "$PR" --repo "$REPO" --json author --jq '.author.login')
+# Author from REST `.user.login`, not `gh pr view --json author`: the CLI reports a GitHub
+# App bot as `app/<slug>` (app/catalyst-cloud-connector, app/dependabot), while REST and the
+# webhook payload auto-merge-trigger.yml reads give `<slug>[bot]`, the spelling compared
+# below. The CLI form refused every bot here (PRO-48).
+pr_author=$(GH_TOKEN="$READ_TOKEN" gh api "repos/${REPO}/pulls/${PR}" --jq '.user.login')
 pr_labels=$(GH_TOKEN="$READ_TOKEN" gh api --paginate "repos/${REPO}/issues/${PR}/labels" --jq '.[].name')
 is_trusted_author() {
   local author="$1" current_labels="$2"

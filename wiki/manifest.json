@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-25T11:32:10Z",
-  "head_commit": "5dc954b",
+  "generated_at": "2026-12-25T23:09:08Z",
+  "head_commit": "b7f7756",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -129,6 +129,29 @@
       "status": "current",
       "title": "What will bite you when downloading the WSPRnet and RBN archives?",
       "verified_commit": "4b7bcba",
+      "verified_date": "2026-12-25",
+      "visibility": "private"
+    },
+    {
+      "hash": "sha256:35b615231a64e0cb32cf1854a66b8060c64e7f77a0d6423d1b3518ab0278826f",
+      "id": "gotcha-bot-author-logins",
+      "kind": "gotcha",
+      "links": [
+        "gotcha-codex-gate-and-dependabot",
+        "overview"
+      ],
+      "locked": false,
+      "maintainer": "agent",
+      "path": "pages/gotcha-bot-author-logins.md",
+      "sources": [
+        ".github/scripts/queue-retry-once.sh",
+        ".github/workflows/auto-merge-trigger.yml",
+        ".github/workflows/wait-for-codex.yml",
+        "tests/test_queue_retry_once_author.py"
+      ],
+      "status": "current",
+      "title": "Why does a bot's login not match `dependabot[bot]` in a gh script?",
+      "verified_commit": "2fe5ea6",
       "verified_date": "2026-12-25",
       "visibility": "private"
     },
