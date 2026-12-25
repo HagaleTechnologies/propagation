@@ -12,8 +12,9 @@ name: Queue Retry Handler
 # is re-arming auto-merge on the PR's own already-reviewed candidate, re-requesting admission
 # through the same gate that independently re-verifies everything from scratch (including the
 # trusted-author / dependabot-vetted check in auto-merge-trigger.yml's
-# merge_if_still_targeting_main() path -- this handler itself has no author-awareness, it only
-# re-arms a PR that was ALREADY admitted once, so it doesn't need one).
+# merge_if_still_targeting_main() path -- the retry script .github/scripts/queue-retry-once.sh
+# re-checks the same trusted-author predicate before re-arming, reading the author from REST
+# so bot logins carry their [bot] suffix).
 #
 # The `merge_queue` rule was added directly to propagation's existing "main-protection"
 # ruleset (id 18658765) via PUT -- no wildcard-ref conflict here, so no separate ruleset was
