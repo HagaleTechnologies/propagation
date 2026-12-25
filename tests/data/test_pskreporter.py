@@ -742,6 +742,31 @@ def test_backward_clock_step_rearms_silence_timer(tmp_path, caplog):
     assert fake.calls == []
 
 
+def test_reconnect_without_messages_does_not_hide_the_silence_warning(tmp_path, caplog):
+    """AC1/AC4: a broker that keeps reconnecting but sends nothing is still
+    reported at 10 minutes after the last message; each accepted connect only
+    defers the forced restart."""
+    clock = _FakeClock(_at(12))
+    acc, fake = _connected_acc(tmp_path, clock)
+    _deliver(fake, _at(12))
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        for minute in (5, 10, 15, 20, 25, 30, 35):
+            clock.now = _at(12, minute)
+            fake.on_connect(fake, None, {}, 0)  # paho's own reconnect, no message
+            acc.check_silence()
+    silence = _records(caplog, logging.WARNING, "no message since")
+    assert len(silence) == 6  # 12:10, 12:15, ... 12:35
+    assert all("2026-12-22T12:00:00+00:00" in r.getMessage() for r in silence)
+    assert fake.calls == []  # restart deferred: the last connect was moments ago
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=pskr_module.logger.name):
+        clock.now = _at(13, 5)  # 30 minutes after the last accepted connect
+        acc.check_silence()
+    assert len(_records(caplog, logging.WARNING, "restarting the connection")) == 1
+    assert fake.calls == ["disconnect", "loop_stop", "connect_async", "loop_start"]
+
+
 def test_long_silence_restarts_connection_and_resubscribes(tmp_path, caplog):
     """AC4 (ticket scenario 2): 30 minutes of silence restarts the
     connection, logs it, and the fresh connection subscribes again."""

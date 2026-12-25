@@ -345,9 +345,10 @@ class PSKReporterAccumulator:
         )
 
         # _lock guards _buffers, _buffered, dropped and _dropped_logged, and
-        # the silence watchdog's state: _last_message_at, _activity_at,
-        # _last_silence_warn_at, _restarting and _mqtt_connected (written by
-        # paho's network thread, read by the main thread's check_silence).
+        # the silence watchdog's state: _last_message_at, _silent_since,
+        # _activity_at, _last_silence_warn_at, _restarting and _mqtt_connected
+        # (written by paho's network thread, read by the main thread's
+        # check_silence).
         # _flush_lock serializes whole flushes so one hourly file is never
         # written by two flushes at once.
         self._lock = threading.Lock()
@@ -360,10 +361,14 @@ class PSKReporterAccumulator:
         self.flush_results: deque[FlushResult] = deque(maxlen=1000)
         self._last_flush_at = self._clock()
         self._stop_requested = False
-        # The silence reference (_activity_at) is the latest of: the last
-        # message, the last accepted connect, the last silence restart and
-        # construction. Warnings name _last_message_at, never the reference.
+        # Two silence references. The warning counts from _silent_since: the
+        # last message, or construction before any. The restart counts from
+        # _activity_at: the latest of the last message, the last accepted
+        # connect, the last silence restart and construction. A reconnect
+        # that brings no message therefore never hides the warning, but does
+        # defer the next forced restart. Warnings name _last_message_at.
         self._last_message_at: dt.datetime | None = None
+        self._silent_since = self._last_flush_at
         self._activity_at = self._last_flush_at
         self._last_silence_warn_at: dt.datetime | None = None
         self._restarting = False
@@ -435,6 +440,7 @@ class PSKReporterAccumulator:
         now = self._clock()
         with self._lock:
             self._last_message_at = now
+            self._silent_since = now
             self._activity_at = now
             self._last_silence_warn_at = None
         try:
@@ -577,12 +583,13 @@ class PSKReporterAccumulator:
 
     def check_silence(self) -> None:
         """Warn, or restart the connection, when no message has arrived for a
-        while. Silence is measured from the latest message, accepted connect,
-        silence restart or construction. At `silence_warn_s` it logs a
-        WARNING naming the last message time and the topic, then at most once
-        per `flush_interval` until a message arrives. At `silence_reconnect_s`
-        it restarts the connection instead (that tick's warning). A clock that
-        stepped backwards re-arms the timers from now, so an NTP correction
+        while. When `silence_warn_s` has passed since the last message (or
+        construction, before any) it logs a WARNING naming the last message
+        time and the topic, then at most once per `flush_interval` until a
+        message arrives. When `silence_reconnect_s` has passed since the
+        latest message, accepted connect, silence restart or construction it
+        restarts the connection instead (that tick's warning). A clock that
+        stepped backwards re-arms both timers from now, so an NTP correction
         cannot stall or spam the watchdog. Does nothing when both thresholds
         are off."""
         if self._silence_warn is None and self._silence_reconnect is None:
@@ -590,15 +597,16 @@ class PSKReporterAccumulator:
         now = self._clock()
         topic = pskr_topic(self.band)
         with self._lock:
-            reference = self._activity_at
-            if now < reference:
+            if now < self._silent_since or now < self._activity_at:
+                self._silent_since = now
                 self._activity_at = now
                 self._last_silence_warn_at = None
                 return
-            silence = now - reference
+            silence = now - self._silent_since
+            inactive = now - self._activity_at
             last_message = self._last_message_at
             connected = self._mqtt_connected
-            restart = self._silence_reconnect is not None and silence >= self._silence_reconnect
+            restart = self._silence_reconnect is not None and inactive >= self._silence_reconnect
             if not restart:
                 if self._silence_warn is None or silence < self._silence_warn:
                     return

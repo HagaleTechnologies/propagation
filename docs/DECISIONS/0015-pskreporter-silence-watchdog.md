@@ -52,15 +52,18 @@ messages a second.
   stamped before JSON decoding. The fault is "the feed stopped", not "the feed
   sends bad data"; bad payloads are already counted in `dropped`. `ingest()`
   does not stamp.
-- **Reference time.** Silence is measured from the latest of: the last
-  message, the last accepted connect, the last silence restart and
-  construction. So a collector that never receives anything is reported
-  (`no message since startup`), a paho reconnect after an outage does not
-  trigger an immediate restart, and a forced restart is followed by a full
-  30 minutes before the next one. The warning always names the true last
-  message time, never the reference. A clock that steps backwards resets the
-  reference to now, mirroring `flush_if_due`'s rule, so an NTP correction
-  cannot stall or spam the watchdog.
+- **Reference times.** The warning counts from the last message, or from
+  construction before any message, so a collector that never receives
+  anything is reported (`no message since startup`). A connect that brings no
+  message does not reset it: a broker that keeps dropping and reconnecting
+  without sending anything is still reported 10 minutes after the last
+  message. The restart counts from the latest of: the last message, the last
+  accepted connect, the last silence restart and construction. So a paho
+  reconnect after an outage does not trigger an immediate restart, and a
+  forced restart is followed by a full 30 minutes before the next one. The
+  warning always names the true last message time. A clock that steps
+  backwards resets both references to now, mirroring `flush_if_due`'s rule, so
+  an NTP correction cannot stall or spam the watchdog.
 - **Throttle.** The warning fires when silence reaches 10 minutes (inclusive),
   then at most once per flush interval (`flush_interval_s`, default 120 s)
   while the silence lasts. A new message clears the throttle, so the next
