@@ -31,11 +31,6 @@ CODEX = "chatgpt-codex-connector"
 FIRST_COMMENT = "firstComment: comments(first: 1) { nodes { body } }"
 SEVERITY_LINE = "::error::Open P0/P1 (or unreadable-severity) Codex finding in "
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("jq") is None and not os.environ.get("CI"),
-    reason="compute-verdict needs jq (always present on ubuntu-latest)",
-)
-
 # Answers every call compute-verdict makes from a JSON state file, mutates it the way
 # GitHub would (a reply appends a comment, a resolve flips isResolved), and records the
 # calls. firstComment is served only when the query asks for it, so dropping the field
@@ -132,6 +127,9 @@ def _script() -> str:
 
 def _run(tmp_path, threads, touched, *, baseline=None, markers=1, is_marked="true",
          allow_success="true"):
+    assert shutil.which("jq") is not None, (
+        "compute-verdict needs jq on PATH (ubuntu-latest ships it)"
+    )
     open_ids = [t["id"] for t in threads if not t["resolved"]]
     codex_ids = [t["id"] for t in threads
                  if not t["resolved"] and t["comments"][0]["author"] == CODEX]
