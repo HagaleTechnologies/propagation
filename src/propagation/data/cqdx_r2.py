@@ -23,6 +23,7 @@ else in this package imports this module's R2 transport (which lives in
 scripts/extract_cqdx.py behind the `cqdx-r2` extra); only these pure
 parsing helpers are importable without boto3.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -107,8 +108,8 @@ def parse_archive_payload(payload: dict) -> tuple[dict | None, str | None]:
     except (TypeError, ValueError):
         freq_hz = None
 
-    band = (payload.get("band") or None)
-    mode = (payload.get("mode") or None)
+    band = payload.get("band") or None
+    mode = payload.get("mode") or None
     if band is not None:
         band = str(band).strip().lower() or None
     if mode is not None:
@@ -154,6 +155,11 @@ def parse_archive_payload(payload: dict) -> tuple[dict | None, str | None]:
     ok, reason = is_qualifying_spot(row)
     if not ok:
         return None, reason
+
+    try:
+        mode.encode("utf-8")
+    except UnicodeEncodeError:
+        return None, "invalid_text"
 
     dx_grid = normalize_grid(dx_grid_raw)
     de_grid = normalize_grid(de_grid_raw)
