@@ -1,8 +1,13 @@
 """PRO-25 AC16: the docs state what the live WSPR fetcher does."""
+
 from __future__ import annotations
 
 import re
+import shlex
+from datetime import datetime, timezone
 from pathlib import Path
+
+import httpx
 
 from propagation.data import wspr_live
 
@@ -17,6 +22,21 @@ def _text(path: Path) -> str:
 def _flat(path: Path) -> str:
     """The file with runs of whitespace collapsed, so wrapped phrases match."""
     return re.sub(r"\s+", " ", _text(path))
+
+
+def test_stop_example_matches_command_window(tmp_path, monkeypatch, capsys):
+    example = _text(DOC).split("A run that stops early.", 1)[1].split("```console\n", 1)[1]
+    command, *output = example.split("\n```", 1)[0].splitlines()
+    argv = shlex.split(command.removeprefix("$ python -m propagation.data.wspr_live "))
+    monkeypatch.chdir(tmp_path)
+    fixed_time = datetime(2026, 12, 22, 14, 35, tzinfo=timezone.utc).timestamp()
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(503))) as client:
+        code = wspr_live.main(argv, client=client, clock=lambda: fixed_time, sleep=lambda _: None)
+    assert code == 1
+    actual = capsys.readouterr().out.splitlines()
+    documented_window = next(line for line in output if line.startswith("  window    "))
+    actual_window = next(line for line in actual if line.startswith("  window    "))
+    assert documented_window == actual_window
 
 
 def test_wspr_live_doc_states_command_exit_codes_and_limits():
@@ -46,7 +66,7 @@ def test_wspr_live_doc_states_the_terms():
 
 def test_serving_doc_names_wsprnet_files():
     text = _text(REPO / "docs" / "serving.md")
-    bullet = text[text.index("- `--spots-dir`"):]
+    bullet = text[text.index("- `--spots-dir`") :]
     bullet = bullet[: bullet.index("\n- ", 1)]
     assert "wsprnet-…" in bullet
     assert "docs/wspr-live.md" in bullet
@@ -55,11 +75,11 @@ def test_serving_doc_names_wsprnet_files():
 
 def test_architecture_readme_and_adr_point_to_the_fetcher():
     arch = _text(REPO / "ARCHITECTURE.md")
-    section = arch[arch.index("### 3.2"):]
+    section = arch[arch.index("### 3.2") :]
     section = section[: section.index("\n### ", 1)]
     assert "wspr_live" in section
     readme = _text(REPO / "README.md")
-    licensing = readme[readme.index("**Data licensing:**"):]
+    licensing = readme[readme.index("**Data licensing:**") :]
     licensing = licensing[: licensing.index("\n- ")]
     assert "wspr.live" in licensing and "docs/wspr-live.md" in licensing
     adrs = sorted((REPO / "docs" / "DECISIONS").glob("*-wspr-live-fetcher.md"))
