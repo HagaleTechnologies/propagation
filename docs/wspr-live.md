@@ -105,7 +105,7 @@ the `failed:` line goes to standard error:
 ```console
 $ python -m propagation.data.wspr_live --out-dir spots --now 2026-12-22T14:35:00Z
 stopped: spots
-  window    2026-12-21T14:04:00Z to 2026-12-22T14:34:00Z, complete to 2026-12-21T14:04:00Z
+  window    2026-12-21T14:00:00Z to 2026-12-22T14:34:00Z, complete to 2026-12-21T14:00:00Z
   requests  4 (3 retried, 210 s backoff; at most 10 in any 60 s)
   rows      0 read, 0 malformed, 0 passed hygiene
   rejected  none
