@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-26T01:02:51Z",
-  "head_commit": "435e4f1",
+  "generated_at": "2026-12-26T03:23:55Z",
+  "head_commit": "9dfcfe4",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -247,7 +247,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:32849d75def7293ee8860d2f7a75fd183c44b22f135d9e46a5176a1d15c3ba00",
+      "hash": "sha256:0ec84f11f4d1411a49b74dfdfc260c3cb8238b6b05a6328e5e65976acb3a7a9d",
       "id": "gotcha-live-scoring",
       "kind": "gotcha",
       "links": [
@@ -261,12 +261,13 @@
       "sources": [
         "src/propagation/serving/score.py",
         "docs/serving.md",
-        "docs/SPEC-contract-notes.md"
+        "docs/SPEC-contract-notes.md",
+        "src/propagation/features/matrix.py"
       ],
       "status": "current",
       "title": "What will bite you when scoring a live prediction surface from recent spots?",
-      "verified_commit": "889762f",
-      "verified_date": "2026-12-24",
+      "verified_commit": "9dfcfe4",
+      "verified_date": "2026-12-26",
       "visibility": "private"
     },
     {

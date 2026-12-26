@@ -13,6 +13,7 @@ legitimate -- only the anchor row's own value is off-limits.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 import polars as pl
 
@@ -83,3 +84,21 @@ def build_feature_matrix(
     out = add_spaceweather_features(out, omni, horizon_hours=horizon_hours)
     out = add_history_features(full_history, out, horizon_hours=horizon_hours)
     return out
+
+
+def retarget_feature_matrix(matrix: pl.DataFrame, window_start: datetime) -> pl.DataFrame:
+    """`matrix` (a build_feature_matrix output whose rows share one target
+    window) moved to the target window `window_start`: `window_start`, the
+    time columns and the solar columns are recomputed in place with
+    add_time_features and add_solar_features; geometry, band, space-weather
+    and history columns are kept. The result equals build_feature_matrix on
+    the moved rows with horizon_hours grown by the move, provided that shift
+    is exact (both land on the same prediction time). The live scorer uses it
+    for every horizon after the first (PRO-44). `window_start` is set as a
+    broadcast literal, as the scorer builds its target rows: polars computes
+    sin on a literal column and on a materialized one 1 ulp apart."""
+    out = add_time_features(
+        matrix.with_columns(pl.lit(window_start).cast(pl.Datetime("us", "UTC")).alias("window_start"))
+    )
+    solar = add_solar_features(out.select("window_start", *_GEOMETRY_COLS)).select(_SOLAR_COLS)
+    return out.with_columns(solar.get_columns())

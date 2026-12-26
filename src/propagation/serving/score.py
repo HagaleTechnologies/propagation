@@ -15,8 +15,12 @@ the target window moves forward: the scorer builds target rows at
 `window_start = valid_from + h` and passes the same `horizon_hours`, so time
 and solar features belong to the target window `valid_from + h`, and history
 and space weather belong to the issue time `valid_from`. Features come only
-from `build_feature_matrix`, and labels only from `build_receiver_uptime`,
-`build_universe` and `build_labels`: there is no second feature path.
+from `build_feature_matrix`: a run builds the full matrix for its first
+horizon and, for each later horizon, recomputes only `window_start` and the
+time and solar columns with the same builders (`retarget_feature_matrix`; a
+horizon off the 900 s grid is built in full). Labels come only from
+`build_receiver_uptime`, `build_universe` and `build_labels`: there is
+no second feature path.
 
 Cells. A surface lists every cell on the bundle's bands that was in the
 activity-gated universe in some window from `valid_from - 24 h` through the
@@ -39,7 +43,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,7 +58,7 @@ from propagation.data.schema import SPOT_SCHEMA, normalize_spot_columns
 from propagation.data.spaceweather import SPACEWEATHER_SCHEMA, FeedStatus, fetch_swpc_live
 from propagation.features.history import BAND_ORDER
 from propagation.features.labels import build_labels
-from propagation.features.matrix import FEATURE_COLUMNS, build_feature_matrix
+from propagation.features.matrix import FEATURE_COLUMNS, build_feature_matrix, retarget_feature_matrix
 from propagation.features.universe import build_universe
 from propagation.features.uptime import build_receiver_uptime
 from propagation.models.bundle import ModelBundle
@@ -74,6 +78,9 @@ INPUT_ORDER: tuple[str, ...] = ("spots", "kp", "f107", "bz_gsm", "solar_wind_spe
 SPACE_WEATHER_INPUTS: tuple[str, ...] = INPUT_ORDER[1:]
 
 WINDOW = timedelta(minutes=15)
+# Horizons on this grid shift exactly under horizon_hours = h / 3600, so their
+# features can reuse one base build (pinned by test_every_multiple_of_900_shifts_exactly).
+_REUSE_GRID_S = 900
 ACTIVE_LOOKBACK = timedelta(hours=24)
 # Labels at valid_from - 24 h (same_hour_yesterday_open) need receiver uptime
 # evidence from 30 minutes before that window (features/uptime.py padding).
@@ -284,6 +291,31 @@ def live_feature_matrix(
     return build_feature_matrix(target, full_history=labels, omni=space_weather, horizon_hours=horizon_s / 3600)
 
 
+def live_feature_matrices(
+    cells: pl.DataFrame,
+    labels: pl.DataFrame,
+    space_weather: pl.DataFrame,
+    valid_from: datetime,
+    horizons_s: Sequence[int],
+) -> Iterator[tuple[int, pl.DataFrame]]:
+    """(h, live_feature_matrix(..., h)) for each horizon in order, for one
+    run. History and space weather are as of valid_from at every horizon, so
+    the first horizon on the 900 s grid is built in full and each later one
+    reuses it with window_start, time and solar recomputed on valid_from + h
+    (retarget_feature_matrix). A horizon off the grid is built in full: its
+    h / 3600 shift can land 1 us after valid_from, and its own build keeps
+    that."""
+    base: pl.DataFrame | None = None
+    for h in horizons_s:
+        if h % _REUSE_GRID_S:
+            yield h, live_feature_matrix(cells, labels, space_weather, valid_from, h)
+        elif base is None:
+            base = live_feature_matrix(cells, labels, space_weather, valid_from, h)
+            yield h, base
+        else:
+            yield h, retarget_feature_matrix(base, valid_from + timedelta(seconds=h))
+
+
 # --- inputs, freshness and the space-weather bridge ----------------------
 
 
@@ -452,8 +484,7 @@ def score(
     null_features: list[str] | None = None
     if not abstained_on and cells.height:
         all_null: set[str] | None = None
-        for h in horizons:
-            matrix = live_feature_matrix(cells, labels, bridged, valid_from, h)
+        for h, matrix in live_feature_matrices(cells, labels, bridged, valid_from, horizons):
             nulls = {c for c in SPACE_WEATHER_FEATURES if matrix[c].null_count() == matrix.height}
             all_null = nulls if all_null is None else all_null & nulls
             predicted = bundle.predict(matrix, h).select(*CELL_KEY, pl.col("p_open").alias(f"p_{h}"))
@@ -668,6 +699,7 @@ __all__ = [
     "check_inputs",
     "issue_times",
     "live_feature_matrix",
+    "live_feature_matrices",
     "live_labels",
     "main",
     "prepare_spots",

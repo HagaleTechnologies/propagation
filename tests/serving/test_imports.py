@@ -40,6 +40,7 @@ def test_score_uses_only_the_shared_builders():
     assert feature_imports <= {
         ("propagation.features.matrix", "build_feature_matrix"),
         ("propagation.features.matrix", "FEATURE_COLUMNS"),
+        ("propagation.features.matrix", "retarget_feature_matrix"),
         ("propagation.features.labels", "build_labels"),
         ("propagation.features.universe", "build_universe"),
         ("propagation.features.uptime", "build_receiver_uptime"),
@@ -48,6 +49,19 @@ def test_score_uses_only_the_shared_builders():
     used = _names(path)
     for builder in ("build_feature_matrix", "build_labels", "build_universe", "build_receiver_uptime"):
         assert builder in used, builder
+
+
+def test_retarget_reuses_the_time_and_solar_builders():
+    """PRO-44: the retarget calls the shared builders and holds no feature formula."""
+    path = SERVING.parent / "features" / "matrix.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    func = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "retarget_feature_matrix"
+    )
+    names = {n.id for n in ast.walk(func) if isinstance(n, ast.Name)}
+    names |= {n.attr for n in ast.walk(func) if isinstance(n, ast.Attribute)}
+    assert {"add_time_features", "add_solar_features"} <= names
+    assert not names & {"sin", "cos", "ordinal_day", "solar_zenith_deg"}
 
 
 def test_package_init_does_not_import_score():
