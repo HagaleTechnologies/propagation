@@ -8,12 +8,13 @@ sources:
   - ARCHITECTURE.md
   - docs/DECISIONS/0008-live-spaceweather-frame.md
   - docs/DECISIONS/0010-pskreporter-live-collector-flush.md
+  - docs/DECISIONS/0015-pskreporter-silence-watchdog.md
   - docs/wspr-live.md
   - src/propagation/data/spaceweather.py
   - src/propagation/data/pskreporter.py
 verified:
   commit: 825cdcd
-  date: 2026-12-24
+  date: 2026-12-25
 links:
   - overview
   - gotcha-open-closed-boundary
@@ -55,7 +56,10 @@ ARCHITECTURE.md §3.1 for the full schema table.
   name is complete; traps in [[gotcha-archive-downloads]]
 - `extract-pskreporter` — live MQTT subscriber, accumulates going forward;
   writes each UTC hour's file on a 2-minute timer by atomic replace (reader
-  rules in docs/DECISIONS/0010-pskreporter-live-collector-flush.md)
+  rules in docs/DECISIONS/0010-pskreporter-live-collector-flush.md); on the
+  all-band default it warns after 10 min of silence and reconnects after 30,
+  off for a single band (PRO-51,
+  docs/DECISIONS/0015-pskreporter-silence-watchdog.md)
 - `extract-cqdx` (**optional, private**) — cqdx R2 archive via S3-compatible API
 
 **Space weather sources**: training reads NASA's OMNI2 archive

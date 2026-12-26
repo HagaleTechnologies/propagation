@@ -8,6 +8,17 @@ file on a 2-minute timer (PRO-26). Meant to run under a process supervisor
 so a crash (not just a dropped MQTT connection, which PSKReporterAccumulator
 already survives on its own) gets restarted.
 
+Silence (PRO-51): a feed that goes quiet while still connected is reported
+in the log. After 10 minutes with no message a WARNING names the last message
+time and the subscribed topic, repeated every flush interval while the
+silence lasts; after 30 minutes the connection is restarted and resubscribed,
+and the log says so. A refused subscription is logged at ERROR. A single-band
+run (`--band 20m`) has this watchdog off, because one band can be quiet for
+hours; the thresholds can only be turned on there programmatically
+(`PSKReporterAccumulator(silence_warn_s=..., silence_reconnect_s=...)`). None
+of this changes the exit code. Details in
+docs/DECISIONS/0015-pskreporter-silence-watchdog.md.
+
 Stopping: SIGTERM or SIGINT writes every buffered spot and exits 0. Exit 1
 means some buffered spots could not be written (the log names how many), so
 a supervisor can tell a clean stop from lost spots.

@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted.
+Accepted. See also [[0015]]: the silence watchdog built on this flush timer
+(docs/DECISIONS/0015-pskreporter-silence-watchdog.md).
 
 ## Context
 
