@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-25T23:09:08Z",
-  "head_commit": "b7f7756",
+  "generated_at": "2026-12-26T01:02:51Z",
+  "head_commit": "435e4f1",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -156,7 +156,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:b3f0ebdcf7bac28619ce96b4c02c5690126a8ac14397b48e21e4f83b92fbe0fe",
+      "hash": "sha256:fd6c7b0b176b82ec1f3e6190f2821320698f961144c8b522b7f27ce4f136b9fa",
       "id": "gotcha-codex-gate-and-dependabot",
       "kind": "gotcha",
       "links": [
@@ -168,12 +168,13 @@
       "sources": [
         ".github/workflows/wait-for-codex.yml",
         ".github/workflows/ci.yml",
-        "tests/test_wait_for_codex_dependabot.py"
+        "tests/test_wait_for_codex_dependabot.py",
+        "tests/test_wait_for_codex_severity_gate.py"
       ],
       "status": "current",
       "title": "What will bite you about the Codex gate and Dependabot PRs?",
-      "verified_commit": "11a3818",
-      "verified_date": "2026-11-01",
+      "verified_commit": "cf3ad1b",
+      "verified_date": "2026-12-25",
       "visibility": "private"
     },
     {
