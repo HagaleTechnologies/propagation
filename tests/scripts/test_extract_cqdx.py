@@ -1,6 +1,7 @@
 """PRO-10 cqdx R2 backfill command tests (AC1 pagination, AC2 key bounds,
 AC3 credentials + atomic publish). Exercises the real command with a fake
 S3 boundary: paging, gzip parsing and the Parquet writer are the real ones."""
+
 import contextlib
 import datetime as dt
 import gzip
@@ -89,8 +90,16 @@ class FakeR2:
         return {"Body": io.BytesIO(self.objects[Key])}
 
 
-def _run(fake, tmp_path, *, creds=_CREDS, start="2026-06-01", end="2026-06-02",
-         out_name="cqdx-june", account=GOOD_ACCOUNT):
+def _run(
+    fake,
+    tmp_path,
+    *,
+    creds=_CREDS,
+    start="2026-06-01",
+    end="2026-06-02",
+    out_name="cqdx-june",
+    account=GOOD_ACCOUNT,
+):
     stdout, stderr = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
         code = run_backfill(
@@ -106,21 +115,27 @@ def _run(fake, tmp_path, *, creds=_CREDS, start="2026-06-01", end="2026-06-02",
 
 def test_backfill_writes_shared_schema_from_paginated_r2(tmp_path):
     objects = {
-        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([
-            _payload(dx_call="K1BBB"),
-            _payload(dx_call="K2CCC"),
-        ]),
-        "raw/2026-06-01/06/01ARZ3NDEKTSV4RRFFQ69G5FAW.ndjson.gz": _ndjson_object([
-            # exact duplicate of a transmission already seen in the 05 object:
-            # dedup_spots must collapse it across the day's objects
-            _payload(dx_call="K1BBB", ts=_TS),
-            _payload(dx_call="K3CCC", ts=_TS + 900, source="rbn"),
-            # manual + malformed rows are counted, not written
-            _payload(dx_call="K4CCC", source="user"),
-        ]),
-        "raw/2026-06-01/07/01ARZ3NDEKTSV4RRFFQ69G5FAX.ndjson.gz": _ndjson_object([
-            _payload(dx_call="K5CCC", ts=_TS + 1800),
-        ]),
+        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object(
+            [
+                _payload(dx_call="K1BBB"),
+                _payload(dx_call="K2CCC"),
+            ]
+        ),
+        "raw/2026-06-01/06/01ARZ3NDEKTSV4RRFFQ69G5FAW.ndjson.gz": _ndjson_object(
+            [
+                # exact duplicate of a transmission already seen in the 05 object:
+                # dedup_spots must collapse it across the day's objects
+                _payload(dx_call="K1BBB", ts=_TS),
+                _payload(dx_call="K3CCC", ts=_TS + 900, source="rbn"),
+                # manual + malformed rows are counted, not written
+                _payload(dx_call="K4CCC", source="user"),
+            ]
+        ),
+        "raw/2026-06-01/07/01ARZ3NDEKTSV4RRFFQ69G5FAX.ndjson.gz": _ndjson_object(
+            [
+                _payload(dx_call="K5CCC", ts=_TS + 1800),
+            ]
+        ),
     }
     fake = FakeR2(objects, page_size=1)  # force multi-page listings
     code, out, err = _run(fake, tmp_path)
@@ -132,8 +147,41 @@ def test_backfill_writes_shared_schema_from_paginated_r2(tmp_path):
     assert set(frame["source"].unique().to_list()) == {"cqdx"}
     # pagination really happened: content pages + one terminating call at page_size=1
     assert len(fake.lists) >= 3
-    match = re.search(r"Wrote (\d+) cqdx spots to .+ \((\d+) day\(s\), (\d+) object\(s\), (\d+) rejected\)", out)
+    match = re.search(
+        r"Wrote (\d+) cqdx spots to .+ \((\d+) day\(s\), (\d+) object\(s\), (\d+) rejected\)", out
+    )
     assert match and match.groups() == ("4", "1", "3", "1"), out
+
+
+@pytest.mark.parametrize(
+    ("bad_mode", "good_mode", "expected_mode"),
+    [
+        ("FT8\ud800", "ft8", "FT8"),
+        ("FT8\udc00", "  dérivé  ", "DÉRIVÉ"),
+    ],
+)
+def test_backfill_rejects_unencodable_mode(tmp_path, bad_mode, good_mode, expected_mode):
+    key = "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz"
+    fake = FakeR2(
+        {
+            key: _ndjson_object(
+                [
+                    _payload(dx_call="K1BAD", mode=bad_mode),
+                    _payload(dx_call="K2GOOD", mode=good_mode),
+                ]
+            )
+        }
+    )
+
+    code, out, err = _run(fake, tmp_path)
+
+    assert code == 0, (out, err)
+    frame = pl.read_parquet(tmp_path / "cqdx-june" / "cqdx-2026-06-01.parquet")
+    assert frame.height == 1
+    assert frame["dx_call"].to_list() == ["K2GOOD"]
+    assert frame["mode"].to_list() == [expected_mode]
+    assert re.search(r"Wrote 1 cqdx spots to .+ \(1 day\(s\), 1 object\(s\), 1 rejected\)", out)
+    assert "rejected rows by reason: invalid_text=1" in err
 
 
 def test_backfill_bounds_batches_and_deduplicates_across_objects(tmp_path, monkeypatch):
@@ -180,11 +228,19 @@ def test_backfill_never_fetches_unexpected_keys(tmp_path):
     objects = {
         "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([_payload()]),
         # misbehaving listing entries -- every one of these must be skipped
-        "raw/2026-05-31/23/01ARZ3NDEKTSV4RRFFQ69G5FAZ.ndjson.gz": _ndjson_object([_payload(dx_call="KEEPM3")]),
-        "raw/2026-06-02/01/01ARZ3NDEKTSV4RRFFQ69G5FB0.ndjson.gz": _ndjson_object([_payload(dx_call="KEEPM3")]),
+        "raw/2026-05-31/23/01ARZ3NDEKTSV4RRFFQ69G5FAZ.ndjson.gz": _ndjson_object(
+            [_payload(dx_call="KEEPM3")]
+        ),
+        "raw/2026-06-02/01/01ARZ3NDEKTSV4RRFFQ69G5FB0.ndjson.gz": _ndjson_object(
+            [_payload(dx_call="KEEPM3")]
+        ),
         "raw/2026-06-01/05/not-a-ulid-key.ndjson.gz": _ndjson_object([_payload(dx_call="KEEPM3")]),
-        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.txt": _ndjson_object([_payload(dx_call="KEEPM3")]),
-        "pending-imports/2026-06-01/logbook.ndjson.gz": _ndjson_object([_payload(dx_call="KEEPM3")]),
+        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.txt": _ndjson_object(
+            [_payload(dx_call="KEEPM3")]
+        ),
+        "pending-imports/2026-06-01/logbook.ndjson.gz": _ndjson_object(
+            [_payload(dx_call="KEEPM3")]
+        ),
     }
     fake = FakeR2(objects)
     # the fake lists by prefix, so inject the foreign keys into the day listing
@@ -193,27 +249,35 @@ def test_backfill_never_fetches_unexpected_keys(tmp_path):
     def leaky_list(Bucket, Prefix, ContinuationToken=None, **kw):
         page = original(Bucket, Prefix, ContinuationToken, **kw)
         if Prefix == "raw/2026-06-01/":
-            page["Contents"].extend({"Key": k} for k in (
-                "raw/2026-05-31/23/01ARZ3NDEKTSV4RRFFQ69G5FAZ.ndjson.gz",
-                "raw/2026-06-02/01/01ARZ3NDEKTSV4RRFFQ69G5FB0.ndjson.gz",
-                "raw/2026-06-01/05/not-a-ulid-key.ndjson.gz",
-                "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.txt",
-                "pending-imports/2026-06-01/logbook.ndjson.gz",
-                "raw/2026-06-01/99/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz",
-            ))
+            page["Contents"].extend(
+                {"Key": k}
+                for k in (
+                    "raw/2026-05-31/23/01ARZ3NDEKTSV4RRFFQ69G5FAZ.ndjson.gz",
+                    "raw/2026-06-02/01/01ARZ3NDEKTSV4RRFFQ69G5FB0.ndjson.gz",
+                    "raw/2026-06-01/05/not-a-ulid-key.ndjson.gz",
+                    "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.txt",
+                    "pending-imports/2026-06-01/logbook.ndjson.gz",
+                    "raw/2026-06-01/99/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz",
+                )
+            )
         return page
 
     fake.list_objects_v2 = leaky_list
     code, out, err = _run(fake, tmp_path)
     assert code == 0, (out, err)
     assert fake.gets == ["raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz"]
-    assert all(bucket == "cqdx-archive" and prefix.startswith("raw/2026-06-01/") for bucket, prefix in fake.lists)
+    assert all(
+        bucket == "cqdx-archive" and prefix.startswith("raw/2026-06-01/")
+        for bucket, prefix in fake.lists
+    )
     frame = pl.read_parquet(tmp_path / "cqdx-june" / "cqdx-2026-06-01.parquet")
     assert frame["dx_call"].to_list() == ["K1BBB"]
 
 
 def test_backfill_requires_explicit_temporary_credentials(tmp_path):
-    objects = {"raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([_payload()])}
+    objects = {
+        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([_payload()])
+    }
     for missing in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
         fake = FakeR2(objects)
         creds = {k: v for k, v in _CREDS.items() if k != missing}
@@ -226,7 +290,9 @@ def test_backfill_requires_explicit_temporary_credentials(tmp_path):
     # a long-lived key pair without the session token is equally refused
     fake = FakeR2(objects)
     code, _, err = _run(
-        fake, tmp_path, creds={"AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b", "AWS_SESSION_TOKEN": ""},
+        fake,
+        tmp_path,
+        creds={"AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b", "AWS_SESSION_TOKEN": ""},
         out_name="out-empty-token",
     )
     assert code == 2 and _MISSING_CREDS_MSG in err
@@ -253,7 +319,8 @@ def test_backfill_read_failure_does_not_publish_partial_output(tmp_path):
     code, out, err = _run(fake_retry, tmp_path, start="2026-06-01", end="2026-06-03")
     assert code == 0, err
     assert sorted(p.name for p in out_dir.iterdir()) == [
-        "cqdx-2026-06-01.parquet", "cqdx-2026-06-02.parquet",
+        "cqdx-2026-06-01.parquet",
+        "cqdx-2026-06-02.parquet",
     ]
 
 
@@ -285,7 +352,9 @@ def test_backfill_empty_range_exits_nonzero_and_publishes_nothing(tmp_path):
 
 
 def test_backfill_refuses_existing_snapshot_and_bad_account(tmp_path):
-    objects = {"raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([_payload()])}
+    objects = {
+        "raw/2026-06-01/05/01ARZ3NDEKTSV4RRFFQ69G5FAV.ndjson.gz": _ndjson_object([_payload()])
+    }
     fake = FakeR2(objects)
     (tmp_path / "cqdx-june").mkdir()
     code, _, err = _run(fake, tmp_path)
