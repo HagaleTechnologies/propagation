@@ -104,8 +104,13 @@ use (`build_receiver_uptime`, `build_universe`, `build_labels`,
 `build_feature_matrix`), per band, with no second feature path. The horizon
 convention: the issue time is fixed at `valid_from` and the target window is
 `valid_from` + h. Time and solar features belong to the target window;
-history and space-weather features belong to the issue time. At h = 0 a live
-probability equals the evaluation path's to within 1e-6.
+history and space-weather features belong to the issue time. So a run builds
+the whole matrix once, for its first horizon, and for each later horizon
+recomputes only `window_start` and the time and solar columns with the same
+builders (`retarget_feature_matrix` calls `add_time_features` and
+`add_solar_features`, PRO-44); a horizon that is not a multiple of 900 s is
+built in full. At h = 0 a live probability equals the evaluation path's to
+within 1e-6.
 
 ## Which cells a surface lists
 
@@ -198,6 +203,8 @@ with wall time and the child's peak RSS. Targets: under 300 s and under
 |---|---|---|---|---|---|---|---|---|
 | 20,000 | 6 | 1,063,419 | 2,000 | 106.6 | 2,349 | 6 | 6 | 25.2 to 41.1 |
 | 20,000 | 6 | 821,683 | 2,000 | 206.0 | 1,440 | 2 | 2 | 47.5 |
+| 20,000 | 6 | 1,063,419 | 2,000 | 175.2 | 1,700 | 2 (taskset) | 2 | 27.0 to 25.2 |
+| 20,000 | 6 | 1,063,419 | 2,000 | 53.3 | 1,636 | 2 (taskset) | 2 | 25.2 to 18.9 |
 
 The first row is the PRO-29 implementation run of this script, on
 2026-12-24: `OMP_NUM_THREADS=6 uv run python scripts/bench_score.py
@@ -212,8 +219,38 @@ average is the 1-minute value before and after the run.
 The second row is the plan-phase prototype run (a 2-CPU quota of a 32-core
 host with load average 47.5, same library versions). Stage split on the
 same inputs: bundle load 1.0 s, read 1.3 s, labels 6.1 s, features 32.0 s per
-horizon, predict 1.9 s per horizon. Features, not the model, set the cost,
-and cost is linear in cells: 40,000 cells will exceed 5 minutes on 2 CPUs.
+horizon, predict 1.9 s per horizon. Features, not the model, set the cost.
+
+The third and fourth rows are the PRO-44 before and after pair, measured
+back to back in one container on 2026-12-26. The third row is `origin/main`
+at `9dfcfe4` (its `src` and `contracts` extracted with `git archive` and put
+first on `PYTHONPATH`), the fourth is the PRO-44 branch. The container's
+`cpu.max` was `600000 100000` on a 32-core host, so every run was pinned to
+two CPUs: `OMP_NUM_THREADS=2 taskset -c 0,1 uv run python
+scripts/bench_score.py --work-dir DIR` (Python 3.12.3, polars 2.2.0,
+LightGBM 4.7.0). Each run built its own identical inputs (47 to 57 s). The
+record lines, with the 1-minute load average before and after each run:
+
+- before, pair A (load 26.96 to 25.15): `cells=20000 horizons=6
+  spots=1063419 trees=2000 wall_s=175.2 peak_rss_mib=1700 exit=0 problems=0`
+- after, pair A (load 25.15 to 18.87): `cells=20000 horizons=6
+  spots=1063419 trees=2000 wall_s=53.3 peak_rss_mib=1636 exit=0 problems=0`
+- after, pair B (load 18.87 to 23.44): `cells=20000 horizons=6
+  spots=1063419 trees=2000 wall_s=63.5 peak_rss_mib=1590 exit=0 problems=0`
+- before, pair B (load 23.44 to 31.05): `cells=20000 horizons=6
+  spots=1063419 trees=2000 wall_s=200.7 peak_rss_mib=1699 exit=0 problems=0`
+
+Pair A is 3.29 times faster and pair B 3.16 times. `cmp` found the before
+and after surface files byte-identical in both pairs (742,275 bytes each).
+
+Before PRO-44 every horizon rebuilt the whole matrix. The PRO-44 research
+timed each builder on these inputs on 2 CPUs: per horizon, history took
+about 23 s, solar about 2.4 s, geometry about 0.2 s, and time, band and
+space weather about 0.01 s, of about 25.7 s. A run now builds history,
+space weather, geometry and band once, so an extra horizon costs about one
+solar step. After PRO-44, 40,000 cells (`--tx-fields 200 --rx-fields 100`,
+2,134,081 spots) took 152.1 s with a peak RSS of 2,604 MiB on the
+same two CPUs (load 31.05 to 39.94), under the 300 s target.
 
 ## What this does not claim
 

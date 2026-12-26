@@ -8,6 +8,7 @@ from propagation.features.matrix import (
     add_band_feature,
     add_time_features,
     build_feature_matrix,
+    retarget_feature_matrix,
 )
 
 
@@ -102,3 +103,52 @@ def test_add_band_feature_is_ordinal_and_monotonic_in_band_order():
 def test_feature_columns_includes_band_ordinal_not_raw_band():
     assert "band_ordinal" in FEATURE_COLUMNS
     assert "band" not in FEATURE_COLUMNS
+
+
+def test_retarget_feature_matrix_moves_only_time_and_solar_columns():
+    """PRO-44: a matrix moved to a later target window equals a fresh build
+    there, given the as-of time stays put (window_start + 9 h with
+    horizon_hours 9 lands on the base's prediction time)."""
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    times = [start + timedelta(hours=i) for i in range(72)]
+    omni = pl.DataFrame({
+        "time": times, "kp": [float(i // 3) for i in range(72)], "f107": [100.0] * 72,
+        "bz_gsm": [1.0] * 72, "solar_wind_speed": [400.0] * 72, "dst": [-10.0] * 72,
+    }, schema_overrides={"time": pl.Datetime("us", "UTC")})
+    issue = datetime(2026, 1, 3, tzinfo=timezone.utc)
+    history = pl.DataFrame({
+        "window_start": [issue - timedelta(minutes=15 * k) for k in range(1, 9)],
+        "tx_field": ["FN"] * 8, "rx_field": ["DM"] * 8, "band": ["20m"] * 8,
+        "open": [1, 0] * 4, "n_spots": [3, 0] * 4, "snr_ft8eq_p50": [10.0, None] * 4,
+    }, schema_overrides={"window_start": pl.Datetime("us", "UTC")})
+
+    def rows(at: datetime) -> pl.DataFrame:
+        # window_start is a broadcast literal, as the live scorer builds its
+        # target rows: polars computes sin on a literal column and on a
+        # materialized one of two or more rows 1 ulp apart (doy_sin).
+        return pl.DataFrame({
+            "tx_field": ["FN", "JO"], "rx_field": ["DM", "PM"], "band": ["20m", "15m"],
+        }).with_columns(
+            pl.lit(at).cast(pl.Datetime("us", "UTC")).alias("window_start")
+        ).select("window_start", "tx_field", "rx_field", "band")
+
+    base = build_feature_matrix(rows(issue), full_history=history, omni=omni, horizon_hours=0.0)
+    moved = issue + timedelta(hours=9)
+    got = retarget_feature_matrix(base, moved)
+    ref = build_feature_matrix(rows(moved), full_history=history, omni=omni, horizon_hours=9.0)
+
+    assert got.columns == ref.columns
+    assert got.schema == ref.schema
+    assert got.equals(ref)
+    # Real history and space weather are carried over.
+    assert base["same_cell_n_24h"][0] == 9
+    assert base["kp_now"][0] == pytest.approx(14.0)
+    recomputed = {
+        "window_start", "hour_sin", "hour_cos", "doy_sin", "doy_cos", "month",
+        "midpoint_solar_zenith", "tx_control_solar_zenith", "rx_control_solar_zenith",
+        "path_daylight_fraction", "midpoint_hours_since_terminator",
+    }
+    for column in base.columns:
+        if column not in recomputed:
+            assert got[column].equals(base[column], check_names=True), column
+    assert not got["hour_sin"].equals(base["hour_sin"])

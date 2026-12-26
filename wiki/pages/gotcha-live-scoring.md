@@ -8,9 +8,10 @@ sources:
   - src/propagation/serving/score.py
   - docs/serving.md
   - docs/SPEC-contract-notes.md
+  - src/propagation/features/matrix.py
 verified:
-  commit: 889762f
-  date: 2026-12-24
+  commit: 9dfcfe4
+  date: 2026-12-26
 links:
   - interface-prediction-surface
   - subsystem-data-pipeline
@@ -58,3 +59,17 @@ LightGBM starts one thread per host core unless `OMP_NUM_THREADS` matches the
 CPU quota. And until PRO-26's timer flush ships, the PSK Reporter collector
 flushes on the hour, so a run in the second half of an hour sees spots older
 than the 30-minute limit and abstains. See docs/serving.md "Running it".
+
+## Trap 6: horizons share every column except time and solar
+
+Every horizon of a live run reads history and space weather as of
+`valid_from`, so `live_feature_matrices` builds the first horizon in full and
+gives each later horizon new `window_start`, time and solar columns only
+(`retarget_feature_matrix`, PRO-44). Two things keep that equal to
+`build_feature_matrix`. First, the builders shift by `h / 3600` hours, which
+lands 1 µs after `valid_from` for 3,381 whole-second horizons up to 24 h
+(115 s, 3,900 s); every multiple of 900 s is exact, so a horizon off that grid
+is built in full. Second, polars computes `sin` on a broadcast literal column
+and on a materialized column of two or more rows 1 ulp apart;
+`live_feature_matrix` sets `window_start` with `pl.lit`, so the retarget does
+too, and a test that compares the two must build its rows the same way.

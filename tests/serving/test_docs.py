@@ -29,7 +29,7 @@ def _number(cell: str) -> float:
     return float(cell.strip().replace(",", ""))
 
 
-def test_serving_doc_records_the_20000_cell_benchmark():
+def _bench_rows() -> list[dict[str, str]]:
     section = _section(SERVING.read_text(encoding="utf-8"), "## Benchmark")
     lines = section.splitlines()
     header_at = lines.index(BENCH_HEADER)
@@ -40,6 +40,11 @@ def test_serving_doc_records_the_20000_cell_benchmark():
             break
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         rows.append(dict(zip(columns, cells, strict=True)))
+    return rows
+
+
+def test_serving_doc_records_the_20000_cell_benchmark():
+    rows = _bench_rows()
     full = [r for r in rows if r["Cells"] == "20,000"]
     assert full, "no 20,000-cell benchmark row"
     for row in full:
@@ -49,6 +54,18 @@ def test_serving_doc_records_the_20000_cell_benchmark():
         assert _number(row["Peak RSS (MiB)"]) < 4096
         assert _number(row["Spots"]) > 0
         assert row["CPU quota"] and row["OMP_NUM_THREADS"] and row["Load average"]
+
+
+def test_serving_doc_records_the_pro44_before_and_after_rows():
+    """PRO-44: the third row is before (origin/main), the fourth after."""
+    rows = _bench_rows()
+    assert len(rows) >= 4
+    before, after = rows[2], rows[3]
+    for key in ("Cells", "Spots", "Trees per horizon", "CPU quota", "OMP_NUM_THREADS"):
+        assert before[key] == after[key], key
+    assert before["Cells"] == "20,000"
+    assert _number(after["Wall (s)"]) * 2 <= _number(before["Wall (s)"])
+    assert "PRO-44" in _section(SERVING.read_text(encoding="utf-8"), "## Benchmark")
 
 
 def test_serving_doc_states_each_limit():
