@@ -234,3 +234,17 @@ def test_unsorted_targets_take_unchunked_path(monkeypatch):
     assert got.equals(ref)
     assert got["window_start"].to_list() == targets["window_start"].to_list()
     assert got["rx_field"].to_list() == targets["rx_field"].to_list()
+
+
+def test_null_window_start_target_takes_unchunked_path(monkeypatch):
+    targets = pl.concat([
+        _frame([_row(None, "FN", "DM", "20m", 0, None)]),
+        _targets([T0, T0 + timedelta(hours=30)]),
+    ])
+    hist = _frame([_row(T0 + timedelta(hours=20), "FN", "DM", "20m", 2, 1.0)])
+    ref = add_history_features(hist, targets, bounded=False)
+    calls = _count_body_calls(monkeypatch)
+    got = add_history_features(hist, targets, bounded=True)
+    assert calls == [3]
+    assert got.height == 3
+    assert got.equals(ref)

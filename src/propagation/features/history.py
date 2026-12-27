@@ -284,7 +284,8 @@ def add_history_features(
     1.4e-14). Chunk-filtering then concatenating in ascending order
     reproduces the input order only for time-sorted targets, which is what
     `build_feature_matrix` passes (add_spaceweather_features sorts by
-    window_start); unsorted targets silently take the unchunked body.
+    window_start); unsorted targets, or any null window_start, silently take
+    the unchunked body.
     `bounded=False` runs the unchunked body over the whole frame: the
     frozen baseline the memory and equality tests compare against."""
     shift = pl.duration(hours=horizon_hours)
@@ -309,7 +310,10 @@ def add_history_features(
         "window_start", "tx_field", "rx_field", "band", "n_spots", "snr_ft8eq_p50"
     )
 
-    if not bounded or target_rows.height == 0 or not target_rows["window_start"].is_sorted():
+    # Null window_starts would match no chunk filter and drop out, so they
+    # take the unchunked body too.
+    ws = target_rows["window_start"]
+    if not bounded or ws.len() == 0 or ws.null_count() > 0 or not ws.is_sorted():
         return _history_body(history_narrow, target_rows, full_history, shift)
     return _history_body_chunked(history_narrow, target_rows, full_history, shift)
 
