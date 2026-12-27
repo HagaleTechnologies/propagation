@@ -49,7 +49,12 @@ A single false FT8 decode can label a cell open. Callsign-hygiene filtering
 mitigates; k=1 is a deliberate recall-favoring choice. Expect referee
 probing; consider a k-sensitivity ablation in eval.
 
-## R5. Schema `$id` hostname — DEFERRED
+## R5. Schema `$id` hostname — RESOLVED
 
-`prediction-surface.v1.schema.json` uses `github.com/thagale/...`; repos
-elsewhere live under `HagaleTechnologies`. Fix when the remote is created.
+PRO-47 changed the `$id` in `prediction-surface.v1.schema.json` from
+`github.com/thagale/...`, a personal login, to the project's public
+repository:
+`https://github.com/HagaleTechnologies/propagation/contracts/prediction-surface.v1.schema.json`.
+Only the owner segment changed; the host was already right. Validation keys
+on the document's `schema` constant (`propagation.prediction-surface.v1`),
+not on `$id`, so no example's verdict changed.
