@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/thagale/propagation/contracts/prediction-surface.v1.schema.json",
+  "$id": "https://github.com/HagaleTechnologies/propagation/contracts/prediction-surface.v1.schema.json",
   "title": "HF propagation prediction surface v1",
   "description": "Batch-published nowcast/forecast of HF path-cell openness and SNR. Columnar encoding: every array under `columns` has exactly `n_cells` elements; element i across all columns describes one path-cell. Per-horizon columns are arrays of `n_cells` arrays, each of length `horizons_s.length`. Consumers MUST ignore unknown additional properties (additive evolution is allowed within v1). See docs/SPEC-contract-notes.md.",
   "type": "object",
