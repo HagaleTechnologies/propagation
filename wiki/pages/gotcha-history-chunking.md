@@ -10,7 +10,7 @@ sources:
   - scripts/measure_step_memory.py
   - docs/DECISIONS/0016-bounded-feature-matrix-builds.md
 verified:
-  commit: d7762e9
+  commit: 7869937
   date: 2026-12-27
 links:
   - gotcha-gbt-batch-loading
