@@ -276,12 +276,15 @@ def add_history_features(
     of (shifted) target time, each seeing only the history slice
     [chunk_start - 24h, chunk_end), so the adjacent_band/adjacent_cell
     anchor expansions and every other intermediate are day-scale rather
-    than month-scale. The output equals the unchunked build exactly (schema,
-    row order, values): every window and the yesterday lookup reach at most
-    24h back, and `band_wide_src` is aggregated once over the whole history
-    and shared by every chunk, because polars' group_by float means are not
-    stable under slicing (per-chunk re-aggregation differed by up to
-    1.4e-14). Chunk-filtering then concatenating in ascending order
+    than month-scale. The output matches the unchunked build in schema, row
+    order and values, except the band_wide_snr_* columns, which match in
+    null mask and to within float rounding (measured up to 6.9e-15 at 200k
+    labels): every window and the yesterday lookup reach at most 24h back,
+    and `band_wide_src` is aggregated once over the whole history and shared
+    by every chunk, because polars' group_by float means are not stable
+    under slicing (per-chunk re-aggregation differed by up to 1.4e-14).
+    The unchunked build differs from itself by the same rounding on those
+    columns between runs. Chunk-filtering then concatenating in ascending order
     reproduces the input order only for time-sorted targets, which is what
     `build_feature_matrix` passes (add_spaceweather_features sorts by
     window_start); unsorted targets, or any null window_start, silently take
@@ -333,21 +336,27 @@ def _history_body_chunked(
     [chunk_start - _MAX_LOOKBACK, chunk_end). Rows sharing one window_start
     always land in one chunk, so the ascending concat keeps the input order.
     `band_wide_src` is built once over the whole history (see
-    add_history_features' docstring for why it is not re-aggregated per chunk)."""
+    add_history_features' docstring for why it is not re-aggregated per chunk).
+
+    Chunk edges are integer microseconds since the epoch, not Python
+    datetimes: timedelta arithmetic on a zone-aware datetime is wall-clock,
+    so across a DST change `c_lo - 24h` would be 23 or 25 elapsed hours
+    back, while the rolling windows and the yesterday lookup reach back
+    exactly 24 elapsed hours. The frames keep their own window_start dtype."""
     band_wide_src = _band_wide_source(history_narrow)
-    t_min = target_rows["window_start"].min()
-    t_max = target_rows["window_start"].max()
+    epoch_us = pl.col("window_start").dt.epoch("us")
+    width_us = _CHUNK_WIDTH // dt.timedelta(microseconds=1)
+    lookback_us = _MAX_LOOKBACK // dt.timedelta(microseconds=1)
+    t_epoch = target_rows.select(epoch_us).to_series()
+    t_min = t_epoch.min()
+    t_max = t_epoch.max()
     parts = []
     c_lo = t_min
     while c_lo <= t_max:
-        c_hi = c_lo + _CHUNK_WIDTH
-        t_chunk = target_rows.filter(
-            (pl.col("window_start") >= pl.lit(c_lo)) & (pl.col("window_start") < pl.lit(c_hi))
-        )
+        c_hi = c_lo + width_us
+        t_chunk = target_rows.filter((epoch_us >= c_lo) & (epoch_us < c_hi))
         if t_chunk.height > 0:
-            in_slice = (pl.col("window_start") >= pl.lit(c_lo - _MAX_LOOKBACK)) & (
-                pl.col("window_start") < pl.lit(c_hi)
-            )
+            in_slice = (epoch_us >= c_lo - lookback_us) & (epoch_us < c_hi)
             parts.append(_history_body(
                 history_narrow.filter(in_slice), t_chunk, full_history.filter(in_slice), shift,
                 band_wide_src=band_wide_src,

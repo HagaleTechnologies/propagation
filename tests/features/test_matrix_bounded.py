@@ -162,11 +162,14 @@ def test_matrix_memory_ratio_200k(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(
-    available_memory_mib() < 6 * 1024,
-    reason="the current leg peaks near 4.3 GiB at 1M labels; needs a 6 GiB memory limit",
-)
 def test_matrix_memory_ratio_1m(tmp_path):
+    # A precondition, not a skip: on a machine below 6 GiB the opt-in run
+    # fails with this message instead of being OOM-killed mid-measurement.
+    available = available_memory_mib()
+    assert available >= 6 * 1024, (
+        f"the current leg peaks near 4.3 GiB at 1M labels; this run needs a 6 GiB memory limit, "
+        f"{available:,.0f} MiB available"
+    )
     _assert_ratio(tmp_path, n_spots=60_000, n_labels=1_000_000)
 
 

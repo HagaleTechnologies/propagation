@@ -3,6 +3,7 @@ unchunked body exactly at every chunk edge the slicing could get wrong."""
 import random
 import re
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -91,6 +92,30 @@ def test_history_row_at_lookback_edge_equals_unchunked(monkeypatch):
     at_edge = got.filter(pl.col("window_start") == edge)
     assert at_edge["same_cell_n_24h"][0] == 6
     assert at_edge["same_hour_yesterday_open"][0] == 1
+
+
+def test_lookback_edge_across_dst_change_equals_unchunked(monkeypatch):
+    # America/New_York springs forward on 2024-03-10, so noon on March 9
+    # and noon on March 10 are 23 elapsed hours apart. The history row at
+    # 11:00 on March 9 is exactly 24 elapsed hours before the second target:
+    # the rolling 24h window and the yesterday lookup both reach it.
+    tz = "America/New_York"
+    first = datetime(2024, 3, 9, 12, 0, tzinfo=ZoneInfo(tz))
+    second = datetime(2024, 3, 10, 12, 0, tzinfo=ZoneInfo(tz))
+    at_edge_row = datetime(2024, 3, 9, 11, 0, tzinfo=ZoneInfo(tz))
+    assert second - first == timedelta(hours=24)  # wall-clock
+    assert second.astimezone(UTC) - at_edge_row.astimezone(UTC) == timedelta(hours=24)  # elapsed
+
+    def local(frame):
+        return frame.with_columns(pl.col("window_start").dt.convert_time_zone(tz))
+
+    targets = local(_targets([first, second]))
+    hist = local(_frame([_row(at_edge_row, "FN", "DM", "20m", 6, 5.0, open_=1)]))
+    got = _assert_bounded_equals_unchunked(monkeypatch, hist, targets, min_chunks=1)
+    at_edge = got.filter(pl.col("window_start") == second)
+    assert at_edge["same_cell_n_24h"][0] == 6
+    assert at_edge["same_hour_yesterday_open"][0] == 1
+    assert got.schema["window_start"] == pl.Datetime("us", tz)
 
 
 def test_duplicate_history_rows_across_boundary_equals_unchunked(monkeypatch):

@@ -85,8 +85,10 @@ def build_feature_matrix(
 
     `bounded` (default True, PRO-36) is forwarded to add_history_features:
     the history stage runs in 24h target-time chunks so its intermediates
-    stay day-scale; the output is identical to `bounded=False`, which is
-    kept as the unchunked comparison baseline."""
+    stay day-scale. The output matches `bounded=False`, which is kept as
+    the unchunked comparison baseline, in schema, row order and values,
+    except the band_wide_snr_* columns, which match in null mask and to
+    within float rounding (see add_history_features)."""
     out = add_time_features(labels)
     out = add_geometry_features(out)
     out = add_solar_features(out)

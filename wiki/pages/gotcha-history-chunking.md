@@ -61,3 +61,12 @@ an in-process 200k matrix build. Build large fixtures in a child too.
 ## Trap 6: polars 2 renamed Series.argmax
 
 It is `Series.arg_max` in polars 2.x.
+
+## Trap 7: timedelta arithmetic on a zone-aware datetime is wall-clock
+
+`Series.min()` on a zone-aware `window_start` column returns a Python
+datetime with its zone. Adding or subtracting a `timedelta` there moves the
+wall clock, so across a DST change "24 hours back" is 23 or 25 elapsed
+hours. The rolling windows and the yesterday lookup reach back 24 elapsed
+hours, so wall-clock chunk edges dropped valid history. Chunk edges are
+integer microseconds from `dt.epoch("us")` instead.
