@@ -9,14 +9,17 @@ sources:
   - docs/SPEC-contract-notes.md
   - docs/serving.md
   - docs/publishing.md
+  - src/propagation/contract/validate.py
+  - contracts/examples/index.json
 verified:
-  commit: 825cdcd
-  date: 2026-12-24
+  commit: 4811653
+  date: 2026-12-27
 links:
   - overview
   - decision-prediction-contract
   - gotcha-live-scoring
   - gotcha-publishing
+  - gotcha-contract-validation
 ---
 This repo PRODUCES the `propagation.prediction-surface.v1` contract — a
 batch-published JSON surface of HF path-cell openness and expected SNR.
@@ -47,6 +50,14 @@ adoption question is dispensa Q-0029.
   publishes it as `latest.json.gz` plus permanent `surface-*.json.gz` copies
   and a `status.json`; operator notes in `docs/publishing.md`, traps in
   [[gotcha-publishing]].
+- **Validator**: `python -m propagation.contract validate PATH [--now TIME]`
+  checks one surface file (plain or gzipped JSON, `-` for stdin). Exit codes:
+  0 valid, 1 refused, 2 well formed but stale, 64 usage error. Staleness is
+  checked only when `--now` is given (an RFC 3339 time, or `now`). The pinned
+  examples and the exit code and problems each must give are listed in
+  `contracts/examples/index.json`. Rules and size limits:
+  [docs/SPEC-contract-notes.md "Validation and limits"](../../docs/SPEC-contract-notes.md#validation-and-limits);
+  traps in [[gotcha-contract-validation]].
 - **`inputs` block**: live surfaces carry an additive top-level `inputs`
   object (per-input `newest`, `age_s`, `limit_s`, `status`, plus
   `abstained`, `abstained_on`, `null_features`) that says why a surface
