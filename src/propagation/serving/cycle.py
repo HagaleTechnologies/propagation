@@ -32,6 +32,7 @@ from propagation.serving.publish import (
     EX_FAILED,
     LATEST,
     LOCK,
+    MAX_KEEP_DAYS,
     Busy,
     DirectoryTarget,
     Outcome,
@@ -55,6 +56,8 @@ def _keep_days_arg(value: str) -> int:
         raise argparse.ArgumentTypeError(f"--keep-days must be a whole number: {value!r}") from None
     if days < 1:
         raise argparse.ArgumentTypeError(f"--keep-days must be at least 1: {value!r}")
+    if days > MAX_KEEP_DAYS:
+        raise argparse.ArgumentTypeError(f"--keep-days must be at most {MAX_KEEP_DAYS}: {value!r}")
     return days
 
 
@@ -68,7 +71,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-dir", required=True,
                         help="the publish directory (created if missing)")
     parser.add_argument("--keep-days", type=_keep_days_arg, default=DEFAULT_KEEP_DAYS,
-                        help=f"whole days of surface-*.json.gz files to keep (default {DEFAULT_KEEP_DAYS})")
+                        help=f"whole days of surface-*.json.gz files to keep "
+                             f"(1 to {MAX_KEEP_DAYS}, default {DEFAULT_KEEP_DAYS})")
     parser.add_argument("--replay", action="store_true",
                         help="score a past time (--now) and write only under replay/")
     parser.add_argument("--now", type=_now_arg, default=None,
@@ -124,8 +128,8 @@ def _report_failure(outcome: Outcome) -> None:
         head = f"the surface is stale ({len(outcome.problems)} problems)"
     elif reason is Reason.SLOT_TAKEN:
         head = f"{outcome.file} already holds a different surface for {_fmt(outcome.valid_from)}"
-    else:  # WRITE_ERROR
-        head = f"writing {outcome.error_name}: {outcome.error_text}"
+    else:  # WRITE_ERROR: a failed read or write
+        head = f"{outcome.error_operation} {outcome.error_name}: {outcome.error_text}"
     print(f"failed: {head}; {pointer}", file=sys.stderr)
     for p in outcome.problems[:_MAX_PRINTED_PROBLEMS]:
         print(f"  {p}", file=sys.stderr)

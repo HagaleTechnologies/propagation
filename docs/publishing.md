@@ -19,8 +19,9 @@ $ python -m propagation.serving.cycle --bundle DIR --spots-dir DIR \
   cycle calls the same scoring code.
 - `--out-dir`: the publish directory. The command creates it if it is
   missing.
-- `--keep-days`: whole days of timestamped surfaces to keep. The default is
-  7, and the least is 1.
+- `--keep-days`: whole days of timestamped surfaces to keep, from 1 to 36500
+  (about a century). The default is 7. A value outside that range is a usage
+  error, refused before the command touches the output directory.
 - `--replay`: score for a past time and write only under `replay/`. It needs
   `--now` and a Parquet `--space-weather` (see Replays).
 - `--now`: RFC 3339 with an offset. It is accepted only with `--replay`. A
@@ -71,7 +72,7 @@ These are usage errors (exit 64):
 - `--now` without `--replay`;
 - `--replay` without `--now`;
 - `--replay` with `--space-weather live`;
-- `--keep-days` below 1 or not a whole number;
+- `--keep-days` below 1, above 36500 or not a whole number;
 - a missing required flag.
 
 The lock uses `fcntl`, which is POSIX-only. Windows is not supported.
@@ -262,9 +263,9 @@ surface over a limit is `invalid` and is not published.
 | Compressed size | under 10,000,000 bytes (`MAX_COMPRESSED_BYTES`) |
 | Expanded JSON size | under 25,000,000 bytes (`MAX_EXPANDED_BYTES`) |
 
-Retention keeps 7 days of timestamped surfaces by default (`--keep-days`).
-That is 96 files a day, so 672 files plus the current one. Disk use for
-those files:
+Retention keeps 7 days of timestamped surfaces by default (`--keep-days`,
+1 to 36500). That is 96 files a day, so 672 files plus the current one.
+Disk use for those files:
 
 - about 196 MB at 20,000 cells with SNR (291 kB each, docs/SPEC-contract-notes.md
   "Validation and limits");
@@ -276,7 +277,11 @@ Retention runs after a live outcome of `published`, `unchanged` or
 deletes top-level files whose names match `surface-YYYYMMDDTHHMMSSZ.json.gz`
 and whose time is more than `--keep-days` days before the earlier of the
 pointer's `valid_from` and the clock. It deletes nothing else. A delete that
-fails is skipped, and the next run tries again.
+fails is skipped, and the next run tries again. Retention runs after the
+pointer moves, so the command checks `--keep-days` before it scores or writes
+anything. The longest retention is 36500 days, about a century. It is still a
+cutoff: with `--keep-days 36500`, a file whose time is more than 36500 days
+before that earlier time is deleted. No value keeps surfaces forever.
 
 Replays are never pruned. Files under `replay/` stay until someone deletes
 them.
@@ -294,7 +299,7 @@ them.
 | The surface's `valid_until` passed before it could be published | `stale` | unchanged | not written | 1 | Find out why the cycle was slow (cell count, `OMP_NUM_THREADS`, SWPC) or whether the clock jumped. |
 | The slot's file or the pointer holds a different surface for this slot (usually a manual rerun inside one slot) | `slot_taken` | unchanged | unchanged | 1 | Wait for the next slot. A live rerun in the same slot always differs, because `generated_at` is the run's own time. |
 | The bundle, spots or space weather cannot be read | `input_error` | unchanged | not written | 1 | Fix the input named in the `failed:` line. `status.json` records the reason with `inputs` `null`. A failed SWPC feed is not an input error; the surface records it. |
-| A write failed (disk full, permissions, I/O error) | `write_error` | unchanged, unless only the final `status.json` write failed (the line then says `latest.json.gz now holds ...`) | may exist if the pointer write failed | 1 | Free space or fix permissions. The next cycle publishes. |
+| A read or write failed (disk full, permissions, a directory at a file's path, I/O error). The `failed:` line says `reading NAME` or `writing NAME` for the file that failed | `write_error` | unchanged, unless only the final `status.json` write failed (the line then says `latest.json.gz now holds ...`) | may exist if the pointer write failed | 1 | Free space or fix permissions on the named file. The next cycle publishes. |
 | A replay | `replayed` | untouched | written as `replay/surface-*.json.gz` | 0, or 2 if abstained | Nothing. `status.json` is not written. |
 | The process dies between the copy and the pointer (power loss, kill) | none | still holds the previous surface | present and valid | none | Nothing. The next cycle publishes its own slot, moves the pointer and deletes any leftover temporary file. |
 | Another cycle holds the lock | none | untouched | untouched | 75 | Once: the previous cycle ran long. Every time: a cycle takes over 15 minutes or hangs, so check the log. The kernel drops the lock when its holder dies. Never delete `.publish.lock`. |

@@ -1,4 +1,5 @@
-"""The publishing runbook states what the publisher does (PRO-30 AC17).
+"""The publishing runbook states what the publisher does (PRO-30 AC17,
+PRO-40 AC6).
 Every value checked here comes from the code, so the docs cannot drift."""
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from propagation.serving.publish import (
     EX_BUSY,
     EX_FAILED,
     EX_OK,
+    MAX_KEEP_DAYS,
     STATUS_SCHEMA,
     Reason,
 )
@@ -74,12 +76,27 @@ def test_runbook_states_timing_limits_and_failure_modes():
     assert len(cron) == 1 and "python -m propagation.serving.cycle" in cron[0]
     limits = _section(text, "## Limits")
     assert f"{DEFAULT_KEEP_DAYS} days" in limits
+    keep_range = f"1 to {MAX_KEEP_DAYS}"  # inclusive, as the command's help says
+    assert keep_range in limits
+    command = " ".join(_section(text, "## The command").split())
+    assert f"from {keep_range}" in command
+    assert f"`--keep-days` below 1, above {MAX_KEEP_DAYS} or not a whole number" in command
+    # The maximum is still a finite cutoff (test_cycle_accepts_max_keep_days deletes a file
+    # older than it), so the runbook must call it the longest retention, never "keep forever".
+    flat_limits = " ".join(limits.split())
+    assert f"The longest retention is {MAX_KEEP_DAYS} days" in flat_limits
+    assert "No value keeps surfaces forever." in flat_limits
+    assert '"keep forever"' not in flat_limits
     for value in (MAX_CELLS, MAX_COMPRESSED_BYTES, MAX_EXPANDED_BYTES):
         assert f"{value:,}" in limits, value
     failures = _section(text, "## Failure modes")
     rows = [line for line in failures.splitlines() if line.startswith("|")]
     for reason in Reason:
         assert any(f"`{reason.value}`" in row for row in rows), reason
+    write_error = [row for row in rows if "`write_error`" in row]
+    assert len(write_error) == 1
+    assert "A read or write failed" in write_error[0]
+    assert "`reading NAME` or `writing NAME`" in write_error[0]
     nots = _section(text, "## What this does not do")
     assert "no upload" in nots.lower() and "no alert" in nots.lower()
 

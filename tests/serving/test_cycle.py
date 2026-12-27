@@ -1,5 +1,6 @@
 """`python -m propagation.serving.cycle` (PRO-30 AC1-AC4, AC7-AC11, AC13,
-AC15, AC16): score, validate and publish in one command."""
+AC15, AC16; PRO-40 AC1, AC2, AC4, AC5): score, validate and publish in one
+command."""
 from __future__ import annotations
 
 import fcntl
@@ -16,7 +17,15 @@ import propagation.serving.publish as publish_mod
 import propagation.serving.score as score_mod
 from propagation.contract import read_document
 from propagation.serving.cycle import main
-from propagation.serving.publish import DEFAULT_KEEP_DAYS, INPUT_NAMES, LATEST, LOCK, STATUS
+from propagation.serving.publish import (
+    DEFAULT_KEEP_DAYS,
+    INPUT_NAMES,
+    LATEST,
+    LOCK,
+    MAX_KEEP_DAYS,
+    STATUS,
+    DirectoryTarget,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 NOON = "surface-20260120T120000Z.json.gz"
@@ -230,6 +239,9 @@ def test_cycle_module_help_runs_as_a_subprocess():
     assert proc.returncode == 0
     assert "--out-dir" in proc.stdout
     assert proc.stderr == ""
+    # argparse wraps help to the terminal width, so compare with whitespace collapsed.
+    assert (f"whole days of surface-*.json.gz files to keep (1 to {MAX_KEEP_DAYS}, default 7)"
+            in " ".join(proc.stdout.split()))
 
 
 def test_cycle_keep_days_defaults_to_the_publisher_default():
@@ -259,3 +271,133 @@ def test_cycle_usage_errors_exit_64(live_case, tmp_path, capsys, extra, space_we
         main(argv, clock=_fixed(_at(12, 7)))
     assert raised.value.code == 64
     assert not out.exists()
+
+
+# --- PRO-40 --------------------------------------------------------------
+
+USAGE_80 = """\
+usage: python -m propagation.serving.cycle [-h] --bundle BUNDLE --spots-dir
+                                           SPOTS_DIR --space-weather
+                                           SPACE_WEATHER --out-dir OUT_DIR
+                                           [--keep-days KEEP_DAYS] [--replay]
+                                           [--now NOW]
+"""
+
+
+def test_cycle_rejects_oversized_keep_days_before_touching_output(live_case, tmp_path, capsys,
+                                                                   monkeypatch):
+    assert MAX_KEEP_DAYS == 36500
+    monkeypatch.setenv("COLUMNS", "80")  # the standard terminal width argparse wraps usage to
+    out = tmp_path / "pub"
+    assert main(_argv(live_case, out), clock=_fixed(_at(12, 7))) == 0
+    leftover = out / ".latest.json.gz.ab12cd34.tmp"  # a cycle that got going would delete this
+    leftover.write_bytes(b"x")
+    before = _snapshot(out)
+    listing = sorted(str(p.relative_to(out)) for p in out.rglob("*"))
+    capsys.readouterr()
+    for value in ("999999", str(MAX_KEEP_DAYS + 1)):
+        with pytest.raises(SystemExit) as raised:
+            main(_argv(live_case, out, "--keep-days", value), clock=_fixed(_at(12, 22)))
+        assert raised.value.code == 64
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == USAGE_80 + (
+            "python -m propagation.serving.cycle: error: argument --keep-days: "
+            f"--keep-days must be at most 36500: '{value}'\n"
+        )
+        assert _snapshot(out) == before
+        assert sorted(str(p.relative_to(out)) for p in out.rglob("*")) == listing
+    missing = tmp_path / "never"
+    with pytest.raises(SystemExit) as raised:
+        main(_argv(live_case, missing, "--keep-days", "999999"), clock=_fixed(_at(12, 22)))
+    assert raised.value.code == 64
+    assert not missing.exists()
+
+
+def test_cycle_accepts_max_keep_days(live_case, tmp_path, capsys):
+    out = tmp_path / "pub"
+    out.mkdir()
+    # The cutoff is 36500 days before 2026-01-20T12:00Z, which is 1926-02-14T12:00Z.
+    gone, kept = "surface-19260214T114500Z.json.gz", "surface-19260214T120000Z.json.gz"
+    for name in (gone, kept):
+        (out / name).write_bytes(b"x")
+    argv = _argv(live_case, out, "--keep-days", str(MAX_KEEP_DAYS))
+    assert main(argv, clock=_fixed(_at(12, 7))) == 0
+    stdout = capsys.readouterr().out.splitlines()
+    assert stdout[0] == f"published: {NOON} -> {LATEST}"
+    assert stdout[-1] == "  pruned 1 files"
+    assert read_document(out / LATEST)["valid_from"] == "2026-01-20T12:00:00Z"
+    assert (out / LATEST).read_bytes() == (out / NOON).read_bytes()
+    assert not (out / gone).exists() and (out / kept).exists()
+    status = _status(out)
+    assert status["last_attempt"]["at"] == "2026-01-20T12:07:00Z"
+    assert status["last_attempt"]["reason"] == "published"
+    assert status["last_attempt"]["exit_code"] == 0
+    assert status["last_success"]["file"] == NOON
+
+
+def test_cycle_reports_slot_read_failure(live_case, tmp_path, capsys):
+    out = tmp_path / "pub"
+    assert main(_argv(live_case, out), clock=_fixed(_at(11, 52))) == 0  # publishes 11:45
+    pointer = (out / LATEST).read_bytes()
+    (out / NOON).mkdir()  # reading the 12:00 slot's file fails with EISDIR
+    capsys.readouterr()
+    assert main(_argv(live_case, out), clock=_fixed(_at(12, 7))) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"failed: reading {NOON}: Is a directory; latest.json.gz unchanged\n"
+    )
+    assert (out / LATEST).read_bytes() == pointer
+    assert (out / NOON).is_dir()
+    status = _status(out)
+    assert status["last_attempt"]["reason"] == "write_error"
+    assert status["last_attempt"]["exit_code"] == 1
+    assert status["last_success"]["file"] == "surface-20260120T114500Z.json.gz"
+
+
+def _faulty_target(fail_put: str):
+    class FaultyTarget(DirectoryTarget):
+        def put(self, name, data):
+            if name == fail_put:
+                raise OSError(28, "No space left on device")
+            super().put(name, data)
+
+    return FaultyTarget
+
+
+@pytest.mark.parametrize("case", [
+    "pointer read", "replay read", "slot write", "pointer write", "status write",
+])
+def test_cycle_reports_io_operation(live_case, tmp_path, capsys, monkeypatch, case):
+    out = tmp_path / "pub"
+    out.mkdir()
+    extra: tuple[str, ...] = ()
+    if case == "pointer read":
+        (out / LATEST).mkdir()
+        expected = "failed: reading latest.json.gz: Is a directory; latest.json.gz unchanged"
+    elif case == "replay read":
+        (out / "replay" / NOON).mkdir(parents=True)
+        extra = ("--replay", "--now", "2026-01-20T12:07:00Z")
+        expected = f"failed: reading replay/{NOON}: Is a directory; latest.json.gz unchanged"
+    elif case == "slot write":
+        monkeypatch.setattr(cycle, "DirectoryTarget", _faulty_target(NOON))
+        expected = f"failed: writing {NOON}: No space left on device; latest.json.gz unchanged"
+    elif case == "pointer write":
+        monkeypatch.setattr(cycle, "DirectoryTarget", _faulty_target(LATEST))
+        expected = "failed: writing latest.json.gz: No space left on device; latest.json.gz unchanged"
+    else:
+        monkeypatch.setattr(cycle, "DirectoryTarget", _faulty_target(STATUS))
+        expected = ("failed: writing status.json: No space left on device; "
+                    "latest.json.gz now holds 2026-01-20T12:00:00Z")
+    assert main(_argv(live_case, out, *extra), clock=_fixed(_at(12, 7))) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == expected + "\n"
+    if case == "status write":
+        assert (out / LATEST).read_bytes() == (out / NOON).read_bytes()
+        assert not (out / STATUS).exists()
+    elif case != "pointer read":
+        assert not (out / LATEST).exists()
+    if case in ("pointer read", "slot write", "pointer write"):
+        assert _status(out)["last_attempt"]["reason"] == "write_error"
