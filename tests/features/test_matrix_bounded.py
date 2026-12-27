@@ -30,7 +30,7 @@ def _labels(n_rows: int, seed: int = 36) -> pl.DataFrame:
     SNR sits on the 0.5 dB grid real labels have (`snr_ft8eq` is integer dB
     plus integer offsets, and `snr_ft8eq_p50` is its median). Off that grid
     (e.g. 0.1 dB steps) the current build is not bit-reproducible against
-    itself: polars' rolling float sums then differ run to run by ~1e-13."""
+    itself: polars' rolling float sums then differ in the last bits run to run."""
     rng = np.random.default_rng(seed)
     letters = np.array(list("ABCDEFGHIJKLMNOPQR"))
     tx_paths = letters[rng.integers(0, 18, 2000)] + letters[rng.integers(0, 18, 2000)]
@@ -84,9 +84,9 @@ def test_bounded_matrix_equals_current_200k():
     assert bounded.columns == current.columns
     assert bounded.height == current.height
     # band_wide_snr_* roll over per-(band, window_start) SNR means, which are
-    # not on the 0.5 dB grid; polars' rolling float sums over them differ by
-    # ~1e-13 between two runs of the *current* build on identical input, so
-    # no build can be bit-equal there. Every other column must be.
+    # not on the 0.5 dB grid; polars' rolling float sums over them differ in
+    # the last bits between two runs of the *current* build on identical
+    # input, so no build can be bit-equal there. Every other column must be.
     exact = [c for c in current.columns if c not in _BAND_WIDE_SNR]
     assert bounded.select(exact).equals(current.select(exact))
     for col in _BAND_WIDE_SNR:
