@@ -81,6 +81,12 @@ def test_runbook_states_timing_limits_and_failure_modes():
     command = " ".join(_section(text, "## The command").split())
     assert f"from {keep_range}" in command
     assert f"`--keep-days` below 1, above {MAX_KEEP_DAYS} or not a whole number" in command
+    # The maximum is still a finite cutoff (test_cycle_accepts_max_keep_days deletes a file
+    # older than it), so the runbook must call it the longest retention, never "keep forever".
+    flat_limits = " ".join(limits.split())
+    assert f"The longest retention is {MAX_KEEP_DAYS} days" in flat_limits
+    assert "No value keeps surfaces forever." in flat_limits
+    assert '"keep forever"' not in flat_limits
     for value in (MAX_CELLS, MAX_COMPRESSED_BYTES, MAX_EXPANDED_BYTES):
         assert f"{value:,}" in limits, value
     failures = _section(text, "## Failure modes")

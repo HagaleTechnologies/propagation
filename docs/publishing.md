@@ -279,7 +279,9 @@ and whose time is more than `--keep-days` days before the earlier of the
 pointer's `valid_from` and the clock. It deletes nothing else. A delete that
 fails is skipped, and the next run tries again. Retention runs after the
 pointer moves, so the command checks `--keep-days` before it scores or writes
-anything. For "keep forever", pass 36500.
+anything. The longest retention is 36500 days, about a century. It is still a
+cutoff: with `--keep-days 36500`, a file whose time is more than 36500 days
+before that earlier time is deleted. No value keeps surfaces forever.
 
 Replays are never pruned. Files under `replay/` stay until someone deletes
 them.
