@@ -42,11 +42,22 @@ leaking a negative count into the feature matrix.
 """
 from __future__ import annotations
 
+import datetime as dt
+
 import polars as pl
 
 AVAIL_BUFFER_MIN = 20  # 15-min window duration + Δ_avail=5min
 
 _LOOKBACKS = {"15m": "15m", "1h": "1h", "3h": "3h", "24h": "24h"}
+
+# The bounded path (PRO-36) runs the history body over 24h slices of target
+# time. A target at T reads history in [T - _MAX_LOOKBACK, T): the longest
+# _LOOKBACKS window (24h, closed="left") and the same-hour-yesterday point
+# lookup (exactly T - 24h). Each chunk's history slice therefore starts
+# exactly _MAX_LOOKBACK before the chunk's first target, inclusive. A longer
+# lookback added to _LOOKBACKS must raise this too; a test guards it.
+_MAX_LOOKBACK = dt.timedelta(hours=24)
+_CHUNK_WIDTH = dt.timedelta(hours=24)
 BAND_ORDER = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"]
 
 
@@ -231,7 +242,11 @@ def _relation_via_expanded_anchors(
 
 
 def add_history_features(
-    full_history: pl.DataFrame, target_rows: pl.DataFrame, horizon_hours: float = 0.0
+    full_history: pl.DataFrame,
+    target_rows: pl.DataFrame,
+    horizon_hours: float = 0.0,
+    *,
+    bounded: bool = True,
 ) -> pl.DataFrame:
     """`horizon_hours=0` (default) reproduces M2's original as-of-
     window_start behavior exactly. For horizon_hours > 0, every AR rolling
@@ -255,7 +270,23 @@ def add_history_features(
     shift computes. Left as-is deliberately (2026-07-24 M3 band/horizon
     expansion design decision) for consistency with every other AR feature
     in this function; revisit if the deferred full-scale production sweep
-    shows this costing real headline accuracy at h>0."""
+    shows this costing real headline accuracy at h>0.
+
+    `bounded=True` (default, PRO-36) runs the history body over 24h chunks
+    of (shifted) target time, each seeing only the history slice
+    [chunk_start - 24h, chunk_end), so the adjacent_band/adjacent_cell
+    anchor expansions and every other intermediate are day-scale rather
+    than month-scale. The output equals the unchunked build exactly (schema,
+    row order, values): every window and the yesterday lookup reach at most
+    24h back, and `band_wide_src` is aggregated once over the whole history
+    and shared by every chunk, because polars' group_by float means are not
+    stable under slicing (per-chunk re-aggregation differed by up to
+    1.4e-14). Chunk-filtering then concatenating in ascending order
+    reproduces the input order only for time-sorted targets, which is what
+    `build_feature_matrix` passes (add_spaceweather_features sorts by
+    window_start); unsorted targets silently take the unchunked body.
+    `bounded=False` runs the unchunked body over the whole frame: the
+    frozen baseline the memory and equality tests compare against."""
     shift = pl.duration(hours=horizon_hours)
     target_rows = target_rows.with_columns((pl.col("window_start") - shift).alias("window_start"))
 
@@ -278,6 +309,60 @@ def add_history_features(
         "window_start", "tx_field", "rx_field", "band", "n_spots", "snr_ft8eq_p50"
     )
 
+    if not bounded or target_rows.height == 0 or not target_rows["window_start"].is_sorted():
+        return _history_body(history_narrow, target_rows, full_history, shift)
+    return _history_body_chunked(history_narrow, target_rows, full_history, shift)
+
+
+def _band_wide_source(history_narrow: pl.DataFrame) -> pl.DataFrame:
+    """band-wide: all cells, same band -- group by band + window_start only."""
+    return history_narrow.group_by(["band", "window_start"]).agg(
+        pl.col("n_spots").sum(), pl.col("snr_ft8eq_p50").mean().alias("snr_ft8eq_p50"),
+    )
+
+
+def _history_body_chunked(
+    history_narrow: pl.DataFrame, target_rows: pl.DataFrame, full_history: pl.DataFrame, shift: pl.Expr
+) -> pl.DataFrame:
+    """`_history_body` over consecutive _CHUNK_WIDTH slices of the (shifted,
+    time-sorted) `target_rows`, each against history in
+    [chunk_start - _MAX_LOOKBACK, chunk_end). Rows sharing one window_start
+    always land in one chunk, so the ascending concat keeps the input order.
+    `band_wide_src` is built once over the whole history (see
+    add_history_features' docstring for why it is not re-aggregated per chunk)."""
+    band_wide_src = _band_wide_source(history_narrow)
+    t_min = target_rows["window_start"].min()
+    t_max = target_rows["window_start"].max()
+    parts = []
+    c_lo = t_min
+    while c_lo <= t_max:
+        c_hi = c_lo + _CHUNK_WIDTH
+        t_chunk = target_rows.filter(
+            (pl.col("window_start") >= pl.lit(c_lo)) & (pl.col("window_start") < pl.lit(c_hi))
+        )
+        if t_chunk.height > 0:
+            in_slice = (pl.col("window_start") >= pl.lit(c_lo - _MAX_LOOKBACK)) & (
+                pl.col("window_start") < pl.lit(c_hi)
+            )
+            parts.append(_history_body(
+                history_narrow.filter(in_slice), t_chunk, full_history.filter(in_slice), shift,
+                band_wide_src=band_wide_src,
+            ))
+        c_lo = c_hi
+    return pl.concat(parts, how="vertical")
+
+
+def _history_body(
+    history_narrow: pl.DataFrame,
+    target_rows: pl.DataFrame,
+    full_history: pl.DataFrame,
+    shift: pl.Expr,
+    band_wide_src: pl.DataFrame | None = None,
+) -> pl.DataFrame:
+    """The six history relations for (already shifted) `target_rows`,
+    returned with the real window_start restored. `band_wide_src` defaults
+    to the aggregate of `history_narrow`; the chunked path passes the
+    whole-history aggregate instead."""
     same_cell = _rolling_n_and_snr(history_narrow, target_rows, ["tx_field", "rx_field", "band"], "same_cell")
     out = target_rows.join(same_cell, on=["window_start", "tx_field", "rx_field", "band"], how="left")
     for suffix in _LOOKBACKS:
@@ -336,9 +421,8 @@ def add_history_features(
         out = out.with_columns(pl.col(f"adjacent_cell_n_{suffix}").fill_null(0))
 
     # band-wide: all cells, same band -- group by band + window_start only.
-    band_wide_src = history_narrow.group_by(["band", "window_start"]).agg(
-        pl.col("n_spots").sum(), pl.col("snr_ft8eq_p50").mean().alias("snr_ft8eq_p50"),
-    )
+    if band_wide_src is None:
+        band_wide_src = _band_wide_source(history_narrow)
     band_wide = _rolling_n_and_snr(band_wide_src, target_rows, ["band"], "band_wide")
     out = out.join(band_wide, on=["window_start", "band"], how="left")
     for suffix in _LOOKBACKS:

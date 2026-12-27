@@ -66,7 +66,12 @@ def add_band_feature(labels: pl.DataFrame) -> pl.DataFrame:
 
 
 def build_feature_matrix(
-    labels: pl.DataFrame, full_history: pl.DataFrame, omni: pl.DataFrame, horizon_hours: float = 0.0
+    labels: pl.DataFrame,
+    full_history: pl.DataFrame,
+    omni: pl.DataFrame,
+    horizon_hours: float = 0.0,
+    *,
+    bounded: bool = True,
 ) -> pl.DataFrame:
     """`labels` are the rows to build features FOR; `full_history` is the
     complete, unsampled label set for the same period (history features
@@ -76,13 +81,18 @@ def build_feature_matrix(
     (space weather, AR history) to prediction_time = window_start -
     horizon_hours; time/geometry/solar features stay anchored at the target
     window_start since they're knowable in advance (docs/superpowers/specs/
-    2026-07-24-m3-band-horizon-expansion-design.md sec 2)."""
+    2026-07-24-m3-band-horizon-expansion-design.md sec 2).
+
+    `bounded` (default True, PRO-36) is forwarded to add_history_features:
+    the history stage runs in 24h target-time chunks so its intermediates
+    stay day-scale; the output is identical to `bounded=False`, which is
+    kept as the unchunked comparison baseline."""
     out = add_time_features(labels)
     out = add_geometry_features(out)
     out = add_solar_features(out)
     out = add_band_feature(out)
     out = add_spaceweather_features(out, omni, horizon_hours=horizon_hours)
-    out = add_history_features(full_history, out, horizon_hours=horizon_hours)
+    out = add_history_features(full_history, out, horizon_hours=horizon_hours, bounded=bounded)
     return out
 
 
