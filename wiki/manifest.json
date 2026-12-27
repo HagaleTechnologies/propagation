@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-26T23:58:59Z",
-  "head_commit": "10dfddc",
+  "generated_at": "2026-12-27T12:40:33Z",
+  "head_commit": "4811653",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -156,7 +156,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:fd6c7b0b176b82ec1f3e6190f2821320698f961144c8b522b7f27ce4f136b9fa",
+      "hash": "sha256:0e3a86560fcc821f50d79403dfb4ec67a9599e21df56a19e5c8faee0547c2bae",
       "id": "gotcha-codex-gate-and-dependabot",
       "kind": "gotcha",
       "links": [
@@ -173,8 +173,8 @@
       ],
       "status": "current",
       "title": "What will bite you about the Codex gate and Dependabot PRs?",
-      "verified_commit": "cf3ad1b",
-      "verified_date": "2026-12-25",
+      "verified_commit": "4811653",
+      "verified_date": "2026-12-27",
       "visibility": "private"
     },
     {

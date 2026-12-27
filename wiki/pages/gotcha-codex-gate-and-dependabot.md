@@ -10,8 +10,8 @@ sources:
   - tests/test_wait_for_codex_dependabot.py
   - tests/test_wait_for_codex_severity_gate.py
 verified:
-  commit: cf3ad1b
-  date: 2026-12-25
+  commit: 4811653
+  date: 2026-12-27
 links:
   - overview
 ---
@@ -64,6 +64,9 @@ satisfy it. Dependabot updates get it from the producer job's pass-through
   the thread clears it. Resolving fires no workflow, so push a commit or
   re-request review afterwards. Until then `ci.yml`'s `codex-clean` job waits
   up to about 143 minutes per push for a label that never comes. P2 and P3
-  threads still auto-resolve. Each body is cut to 200 characters before jq,
-  because the thread list is one argv element (128 KiB cap).
-  `tests/test_wait_for_codex_severity_gate.py` runs the step offline.
+  threads still auto-resolve. Each body is cut to 200 characters because
+  severity is read from the cut body. Both the baseline and verdict steps read
+  thread pages from temp files, so thread count is not capped by argv (PRO-52).
+  If the baseline step dies, later steps skip and the check stays `in_progress`
+  until the org backstop fails it at 120 minutes.
+  `tests/test_wait_for_codex_severity_gate.py` runs the steps offline.

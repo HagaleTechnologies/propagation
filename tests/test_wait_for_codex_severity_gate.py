@@ -35,7 +35,7 @@ SEVERITY_LINE = "::error::Open P0/P1 (or unreadable-severity) Codex finding in "
 # GitHub would (a reply appends a comment, a resolve flips isResolved), and records the
 # calls. firstComment is served only when the query asks for it, so dropping the field
 # from the workflow fails the P2 cases. Any other call is recorded and exits 1.
-STUB_GH = r'''#!{python}
+STUB_GH = r"""#!{python}
 import json, os, re, sys
 args = sys.argv[1:]
 path = os.environ["GH_STATE"]
@@ -103,7 +103,7 @@ if m:
 state["unexpected"].append(args)
 json.dump(state, open(path, "w"))
 sys.exit(1)
-'''
+"""
 
 
 def badge(n: int) -> str:
@@ -125,14 +125,16 @@ def _script() -> str:
     return next(s for s in job["steps"] if s.get("id") == "compute-verdict")["run"]
 
 
-def _run(tmp_path, threads, touched, *, baseline=None, markers=1, is_marked="true",
-         allow_success="true"):
+def _run(
+    tmp_path, threads, touched, *, baseline=None, markers=1, is_marked="true", allow_success="true"
+):
     assert shutil.which("jq") is not None, (
         "compute-verdict needs jq on PATH (ubuntu-latest ships it)"
     )
     open_ids = [t["id"] for t in threads if not t["resolved"]]
-    codex_ids = [t["id"] for t in threads
-                 if not t["resolved"] and t["comments"][0]["author"] == CODEX]
+    codex_ids = [
+        t["id"] for t in threads if not t["resolved"] and t["comments"][0]["author"] == CODEX
+    ]
     pure = open_ids if baseline is None else baseline
     initiated = codex_ids if baseline is None else [i for i in baseline if i in codex_ids]
     script = _script()
@@ -147,13 +149,24 @@ def _run(tmp_path, threads, touched, *, baseline=None, markers=1, is_marked="tru
     gh.write_text(STUB_GH.format(python=sys.executable, finding=FINDING, first=FIRST_COMMENT))
     gh.chmod(0o755)
     state_file, out = tmp_path / "state.json", tmp_path / "github_output"
-    marker = {"body": f"<!-- codex-review-request head_sha={HEAD} -->",
-              "user": {"login": "hagale-agent"}}
-    state_file.write_text(json.dumps({
-        "threads": threads, "touched": touched, "head": HEAD,
-        "issue_comments": [marker] * markers,
-        "labels": [], "replies": [], "resolved": [], "unexpected": [],
-    }))
+    marker = {
+        "body": f"<!-- codex-review-request head_sha={HEAD} -->",
+        "user": {"login": "hagale-agent"},
+    }
+    state_file.write_text(
+        json.dumps(
+            {
+                "threads": threads,
+                "touched": touched,
+                "head": HEAD,
+                "issue_comments": [marker] * markers,
+                "labels": [],
+                "replies": [],
+                "resolved": [],
+                "unexpected": [],
+            }
+        )
+    )
     out.touch()
     env = {
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
@@ -170,8 +183,9 @@ def _run(tmp_path, threads, touched, *, baseline=None, markers=1, is_marked="tru
         "ALLOW_SUCCESS": allow_success,
     }
     # GitHub Actions runs `run:` blocks with `bash -e {0}`.
-    proc = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True,
-                          text=True, errors="replace")
+    proc = subprocess.run(
+        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, errors="replace"
+    )
     assert proc.returncode == 0, proc.stderr[-2000:]
     state = json.loads(state_file.read_text())
     assert state["unexpected"] == []
@@ -201,8 +215,11 @@ def _auto_resolved(r, *ids):
 
 
 def test_p1_on_a_touched_file_fails_and_stays_open(tmp_path):
-    r = _run(tmp_path, [thread("T1", "src/propagation/features/build.py", badge(1))],
-             ["src/propagation/features/build.py"])
+    r = _run(
+        tmp_path,
+        [thread("T1", "src/propagation/features/build.py", badge(1))],
+        ["src/propagation/features/build.py"],
+    )
     _blocked(r, "src/propagation/features/build.py")
 
 
@@ -210,12 +227,15 @@ def test_p0_fails_and_stays_open(tmp_path):
     _blocked(_run(tmp_path, [thread("T1", "src/a.py", badge(0))], ["src/a.py"]), "src/a.py")
 
 
-@pytest.mark.parametrize("body", [
-    "Plain text finding with no badge",
-    None,
-    "**<sub><sub>![p1 badge](x)</sub></sub> lowercase**",
-    "**<sub><sub>![PX Badge](x)</sub></sub> garbled**",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Plain text finding with no badge",
+        None,
+        "**<sub><sub>![p1 badge](x)</sub></sub> lowercase**",
+        "**<sub><sub>![PX Badge](x)</sub></sub> garbled**",
+    ],
+)
 def test_unreadable_badge_fails_like_p1(tmp_path, body):
     _blocked(_run(tmp_path, [thread("T1", "src/a.py", body)], ["src/a.py"]), "src/a.py")
 
@@ -240,8 +260,11 @@ def test_p1_with_a_maintainer_reply_fails(tmp_path):
 
 
 def test_p1_beside_p2_fails_and_resolves_neither(tmp_path):
-    r = _run(tmp_path, [thread("T1", "src/a.py", badge(1)), thread("T2", "src/b.py", badge(2))],
-             ["src/a.py", "src/b.py"])
+    r = _run(
+        tmp_path,
+        [thread("T1", "src/a.py", badge(1)), thread("T2", "src/b.py", badge(2))],
+        ["src/a.py", "src/b.py"],
+    )
     _blocked(r, "src/a.py")
     assert "src/b.py" not in r["log"]
 
@@ -264,21 +287,34 @@ def test_p1_on_the_second_page_of_threads_fails(tmp_path):
 
 
 def test_p1_resolved_by_a_person_passes(tmp_path):
-    r = _run(tmp_path, [thread("T1", "src/a.py", badge(1), resolved=True),
-                        thread("T2", "src/b.py", badge(2))], ["src/a.py", "src/b.py"])
+    r = _run(
+        tmp_path,
+        [thread("T1", "src/a.py", badge(1), resolved=True), thread("T2", "src/b.py", badge(2))],
+        ["src/a.py", "src/b.py"],
+    )
     _auto_resolved(r, "T2")
 
 
 def test_p1_resolved_by_a_person_passes_a_bare_rerequest(tmp_path):
-    r = _run(tmp_path, [thread("T1", "src/a.py", badge(1), resolved=True)], ["src/a.py"],
-             is_marked="false")
+    r = _run(
+        tmp_path,
+        [thread("T1", "src/a.py", badge(1), resolved=True)],
+        ["src/a.py"],
+        is_marked="false",
+    )
     assert r["outcome"] == "success" and r["severity_lines"] == [] and r["resolved"] == []
 
 
 def test_human_thread_without_a_badge_is_ignored(tmp_path):
-    r = _run(tmp_path, [thread("T1", "src/a.py", "please rename", author="maintainer"),
-                        thread("T2", "src/b.py", badge(2))], ["src/a.py", "src/b.py"],
-             baseline=["T2"])
+    r = _run(
+        tmp_path,
+        [
+            thread("T1", "src/a.py", "please rename", author="maintainer"),
+            thread("T2", "src/b.py", badge(2)),
+        ],
+        ["src/a.py", "src/b.py"],
+        baseline=["T2"],
+    )
     _auto_resolved(r, "T2")
 
 
@@ -296,22 +332,103 @@ def test_newline_in_path_stays_on_one_error_line(tmp_path):
     assert len(r["severity_lines"]) == 1
 
 
-def test_200_long_threads_stay_under_the_argument_limit(tmp_path):
-    # The thread list reaches jq as one argv element (Linux caps one at 128 KiB). Measured on
-    # this shape: today's workflow passes 280 threads, the port without the 200-character cut
-    # and compact JSON fails at 100, the cut alone fails at 180, cut plus compact passes 240.
+def _long_threads(n, comments):
     body = badge(2) + "x" * 1000
-    threads = [thread(f"PRRT_kwDOOabcdefgh{i:05d}",
-                      f"src/propagation/features/module_{i:04d}_spaceweather.py", body,
-                      resolved=True) for i in range(200)]
-    assert _run(tmp_path, threads, [])["outcome"] == "success"
+    return [
+        thread(
+            f"PRRT_kwDOOabcdefgh{i:05d}",
+            f"src/propagation/features/module_{i:04d}_spaceweather.py",
+            body,
+            resolved=True,
+            replies=[CODEX] * (comments - 1),
+        )
+        for i in range(n)
+    ]
+
+
+@pytest.mark.parametrize(("n", "comments"), [(300, 1), (1000, 3), (20, 50)])
+def test_large_thread_lists_reach_a_verdict(tmp_path, n, comments):
+    # PRO-52: jq reads thread pages from a file. Before this fix, main failed at 249
+    # one-comment threads and at 20 threads with 50 comments each.
+    assert _run(tmp_path, _long_threads(n, comments), [])["outcome"] == "success"
+
+
+def test_p1_after_300_resolved_threads_fails(tmp_path):
+    threads = _long_threads(300, 1) + [thread("T1", "src/late.py", badge(1))]
+    _blocked(_run(tmp_path, threads, ["src/late.py"]), "src/late.py")
+
+
+def _run_baseline(tmp_path, threads):
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["codex-review-response"]
+    script = next(s for s in job["steps"] if s.get("id") == "baseline")["run"]
+    assert "${{" not in script
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(STUB_GH.format(python=sys.executable, finding=FINDING, first=FIRST_COMMENT))
+    gh.chmod(0o755)
+    state_file, out = tmp_path / "state.json", tmp_path / "github_output"
+    state_file.write_text(
+        json.dumps(
+            {
+                "threads": threads,
+                "touched": [],
+                "head": HEAD,
+                "issue_comments": [],
+                "labels": [],
+                "replies": [],
+                "resolved": [],
+                "unexpected": [],
+            }
+        )
+    )
+    out.touch()
+    env = {
+        "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+        "GH_STATE": str(state_file),
+        "GITHUB_OUTPUT": str(out),
+        "GH_TOKEN": "github-token",
+        "REPO": "HagaleTechnologies/propagation",
+        "PR": "7",
+        "SINCE": RUN_STARTED,
+    }
+    proc = subprocess.run(
+        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, errors="replace"
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert json.loads(state_file.read_text())["unexpected"] == []
+    output = out.read_text()
+    return tuple(
+        json.loads(output.split(f"{name}<<{marker}\n", 1)[1].split(f"\n{marker}", 1)[0])
+        for name, marker in (
+            ("baseline_pure", "BASELINE_EOF"),
+            ("baseline_initiated", "BASELINE_EOF2"),
+        )
+    )
+
+
+def test_baseline_splits_pure_and_initiated(tmp_path):
+    threads = [
+        thread("T1", "src/a.py", badge(2)),
+        thread("T2", "src/b.py", badge(2), resolved=True),
+        thread("T3", "src/c.py", badge(2), author="maintainer"),
+        thread("T4", "src/d.py", badge(2), replies=["maintainer"]),
+    ]
+    assert _run_baseline(tmp_path, threads) == (["T1"], ["T1", "T4"])
+
+
+def test_baseline_reads_300_threads(tmp_path):
+    threads = [thread(f"T{i}", f"src/{i}.py", badge(2), replies=[CODEX, CODEX]) for i in range(300)]
+    pure, initiated = _run_baseline(tmp_path, threads)
+    assert len(pure) == len(initiated) == 300
 
 
 def test_unbadged_thread_started_by_github_actions_is_never_auto_resolved(tmp_path):
     # Only Codex-started threads block, as for new_count, but resolvable also admits
     # threads github-actions started; the severity filter keeps an unbadged one open.
-    r = _run(tmp_path, [thread("T1", "src/a.py", "status note", author="github-actions")],
-             ["src/a.py"])
+    r = _run(
+        tmp_path, [thread("T1", "src/a.py", "status note", author="github-actions")], ["src/a.py"]
+    )
     assert r["outcome"] == "success" and r["replies"] == [] and r["resolved"] == []
 
 
@@ -336,9 +453,16 @@ def test_failure_outcome_completes_the_named_check_as_failure(tmp_path):
     gh.chmod(0o755)
     log = tmp_path / "gh.log"
     log.touch()
-    env = {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log),
-           "GH_TOKEN": "app-token", "REPO": "HagaleTechnologies/propagation", "PR": "7",
-           "HEAD_SHA": HEAD, "RUN_ID": "1", "OUTCOME": "failure"}
+    env = {
+        "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+        "GH_LOG": str(log),
+        "GH_TOKEN": "app-token",
+        "REPO": "HagaleTechnologies/propagation",
+        "PR": "7",
+        "HEAD_SHA": HEAD,
+        "RUN_ID": "1",
+        "OUTCOME": "failure",
+    }
     subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     [patch] = [c for c in calls if c[:3] == ["api", "-X", "PATCH"]]

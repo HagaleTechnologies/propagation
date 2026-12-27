@@ -806,7 +806,8 @@ jobs:
           # as an invalid cursor. Each thread's OWN comments(first: 50) is still
           # unpaginated (accepted, deferred on pancetta as HAG-91; matches propagation's
           # own prior file's already-accepted limitation too).
-          all_nodes="[]"
+          # Pages go to a file so no thread list reaches jq as an argv element (PRO-52).
+          pages_file=$(mktemp)
           cursor="null"
           while true; do
             page=$(gh api graphql -f query='
@@ -824,12 +825,12 @@ jobs:
                   }
                 }
               }' -f owner="$owner" -f name="$name" -F pr="$PR" -F after="$cursor")
-            all_nodes=$(jq -n --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq '.data.repository.pullRequest.reviewThreads.nodes')" '$acc + $new')
+            echo "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes' >> "$pages_file"
             has_next=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
             cursor=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor')
             [ "$has_next" = "true" ] || break
           done
-          response=$(jq -n --argjson nodes "$all_nodes" '{data:{repository:{pullRequest:{reviewThreads:{nodes:$nodes}}}}}')
+          response=$(jq -cs '{data:{repository:{pullRequest:{reviewThreads:{nodes:(map(. // []) | add)}}}}}' "$pages_file")
           # Strict-pure baseline: unresolved threads that existed (first comment predates
           # SINCE) with EVERY comment authored by Codex or this workflow's own auto-resolve
           # reply.
@@ -1097,7 +1098,7 @@ jobs:
           # Same fixed-page gap as the baseline query above -- a thread past the 100th is
           # invisible to new_count/restated_count, so a real new or still-live finding on
           # a heavily-discussed PR can silently read as clean.
-          all_nodes="[]"
+          pages_file=$(mktemp)
           cursor="null"
           while true; do
             page=$(gh api graphql -f query='
@@ -1117,11 +1118,11 @@ jobs:
                   }
                 }
               }' -f owner="$OWNER" -f name="$NAME" -F pr="$PR" -F after="$cursor")
-            # PRO-49: the thread list reaches jq as ONE argv element, and Linux caps one at
-            # 128 KiB. firstComment bodies would shrink the thread count that fits, so each
-            # body is cut to 200 characters (every real badge ends by character 25) and the
-            # JSON is kept compact. A badge cut off reads as unreadable, i.e. high severity.
-            all_nodes=$(jq -cn --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes | map(if .firstComment.nodes[0].body then .firstComment.nodes[0].body |= .[0:200] else . end)')" '$acc + $new')
+            # PRO-52: each page's threads go to $pages_file as one compact JSON line;
+            # jq reads the file below, so the list is never an argv element (128 KiB cap).
+            # PRO-49's 200-character firstComment cut stays because severity reads the cut
+            # body. A badge cut off reads as unreadable, i.e. high severity.
+            echo "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes | map(if .firstComment.nodes[0].body then .firstComment.nodes[0].body |= .[0:200] else . end)' >> "$pages_file"
             has_next=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
             cursor=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor')
             [ "$has_next" = "true" ] || break
@@ -1130,7 +1131,9 @@ jobs:
           # in a thread's first comment. high_severity_safe is TRUE for P0, P1 and an unreadable
           # badge (the fail-safe reading): such a Codex thread fails the round below and is never
           # auto-resolved, so only a person resolving it on purpose clears it.
-          result=$(jq -n --argjson nodes "$all_nodes" '{data:{repository:{pullRequest:{reviewThreads:{nodes:$nodes}}}}}' \
+          # baseline and baselineInitiated still hold ID lists in argv (about 4,500
+          # open Codex threads fit); they contain no thread content.
+          result=$(jq -cs '{data:{repository:{pullRequest:{reviewThreads:{nodes:(map(. // []) | add)}}}}}' "$pages_file" \
             | jq --argjson baseline "$baseline" --argjson baselineInitiated "$baseline_initiated" --arg since "$RUN_STARTED" '
               def ignorable_author: . == "chatgpt-codex-connector" or . == "github-actions";
               def codex_initiated: (.comments.nodes[0].author.login == "chatgpt-codex-connector");
