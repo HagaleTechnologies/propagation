@@ -10,6 +10,7 @@
 - [What will bite you when downloading the WSPRnet and RBN archives?](pages/gotcha-archive-downloads.md) — Traps behind the monthly WSPRnet and daily RBN archive downloads in
 - [Why does a bot's login not match `dependabot[bot]` in a gh script?](pages/gotcha-bot-author-logins.md) — GitHub spells a GitHub App bot's login three different ways, depending on
 - [What will bite you about the Codex gate and Dependabot PRs?](pages/gotcha-codex-gate-and-dependabot.md) — The required check `Codex review clean (gate before expensive downstream
+- [What can go wrong when validating a prediction surface?](pages/gotcha-contract-validation.md) — Traps behind the validator `python -m propagation.contract validate PATH
 - [What will bite you about evaluation (blocked CV, full label set)?](pages/gotcha-eval-rules.md) — Three eval rules will produce silently invalid results if violated: (1) random
 - [What will bite you about training LightGBM from Parquet batches within a memory limit?](pages/gotcha-gbt-batch-loading.md) — Traps found while adding `GBTModel.fit(parquet_paths=[...])` (PRO-32). The
 - [What will bite you about chunking the history-feature build by time?](pages/gotcha-history-chunking.md) — Traps found while bounding `build_feature_matrix` memory with 24-hour

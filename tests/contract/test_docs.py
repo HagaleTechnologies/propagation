@@ -33,7 +33,13 @@ def test_notes_state_the_limits_the_code_uses():
 
 
 def test_no_reference_to_publisher_tests_remains():
-    # Normative docs only. The wiki page decision-prediction-contract.md still repeats the
-    # claim; its rewrite ships with the deferred wiki slice (see the PRO-28 follow-up), and
-    # the wiki always loses conflicts with docs/ (AGENTS.md).
-    assert "publisher's tests" not in NOTES.read_text(encoding="utf-8")
+    # The n_cells length rule is enforced by propagation.contract, not by "the publisher's
+    # tests"; neither the notes nor any wiki page may still say otherwise (PRO-35).
+    pages = sorted((REPO / "wiki" / "pages").glob("*.md"))
+    assert pages, "no wiki pages found under wiki/pages"
+    offenders = [
+        str(path.relative_to(REPO))
+        for path in [NOTES, *pages]
+        if "publisher's tests" in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
