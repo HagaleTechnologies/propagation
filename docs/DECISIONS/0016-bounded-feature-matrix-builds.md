@@ -61,7 +61,11 @@ run for PRO-36 on 2026-12-27 in a container with a 9,214 MiB cgroup limit:
 The bounded build peaks at 0.306 of the current one. At 200,000 labels
 (`--spots 16000 --max-label-rows 200000`, from
 `tests/features/test_matrix_bounded.py::test_matrix_memory_ratio_200k`) the
-figures were 1,367.4 MiB current and 426.7 MiB bounded, ratio 0.312. The
+figures were 1,367.4 MiB current and 426.7 MiB bounded, ratio 0.312. A
+second 1M run, through the slow test
+`tests/features/test_matrix_bounded.py::test_matrix_memory_ratio_1m`,
+measured 4,728.0 MiB current and 1,619.1 MiB bounded, ratio 0.342: the
+current leg's peak varies by about 10% between runs. The
 plan's prototype measured 4,208.1 vs 1,397.8 MiB at 1M rows (0.332) with the
 same chunking.
 
