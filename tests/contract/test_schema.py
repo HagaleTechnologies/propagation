@@ -19,6 +19,13 @@ def test_schema_loads_from_checkout():
     Draft202012Validator.check_schema(load_schema())
 
 
+def test_schema_id_names_the_project_repository():
+    assert (
+        load_schema()["$id"]
+        == "https://github.com/HagaleTechnologies/propagation/contracts/prediction-surface.v1.schema.json"
+    )
+
+
 def test_date_time_format_is_checked(valid_doc):
     valid_doc["generated_at"] = "not a time"
     problems = validate(valid_doc)
