@@ -876,7 +876,7 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "paho-mqtt", specifier = ">=2.1" },
-    { name = "polars", specifier = ">=1.9" },
+    { name = "polars", specifier = ">=2.0" },
     { name = "rfc3339-validator", specifier = ">=0.1.4" },
     { name = "scikit-learn", specifier = ">=1.5" },
 ]
