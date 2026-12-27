@@ -50,6 +50,9 @@ TEMP_RE = re.compile(
 # mtime 0, no file name, XFL 2 (level 9), OS 255 (unknown): the same on every platform.
 GZIP_HEADER = bytes.fromhex("1f8b08000000000002ff")
 DEFAULT_KEEP_DAYS = 7
+# About a century. Far below the ~739,000 days at which `now - keep_days` leaves
+# datetime's range today, and checked before any write (PRO-40).
+MAX_KEEP_DAYS = 36_500
 # The scorer's INPUT_ORDER (a test keeps the two equal; importing it would load polars).
 INPUT_NAMES: tuple[str, ...] = ("spots", "kp", "f107", "bz_gsm", "solar_wind_speed", "dst")
 INPUT_STATUSES = frozenset({"ok", "too_old", "missing"})
@@ -249,7 +252,8 @@ def _fmt(t: datetime | None) -> str | None:
 class Outcome:
     """What one publish attempt did. `file` is the relative name written,
     kept, or holding a conflict; `error_name` and `error_text` (an OS
-    `strerror`, never a path) describe a failed write."""
+    `strerror`, never a path) describe a failed read or write, and
+    `error_operation` says which ("reading" or "writing")."""
 
     reason: Reason
     exit_code: int
@@ -263,6 +267,13 @@ class Outcome:
     error_name: str | None = None
     error_text: str | None = None
     document: Any = None
+    error_operation: str = "writing"
+
+
+def _check_keep_days(keep_days: int) -> None:
+    """Refuse a retention length outside 1 to MAX_KEEP_DAYS days."""
+    if not 1 <= keep_days <= MAX_KEEP_DAYS:
+        raise ValueError(f"keep_days must be from 1 to {MAX_KEEP_DAYS}: {keep_days!r}")
 
 
 def _abstained(document: object) -> bool:
@@ -323,8 +334,8 @@ def publish(
     does."""
     if not replay and now is None:
         raise ValueError("a live publish needs now")
-    if keep_days < 1:
-        raise ValueError("keep_days must be at least 1")
+    # Before any read or write: retention runs after the pointer moves.
+    _check_keep_days(keep_days)
     abstained = _abstained(document)
     valid_from = _parse_time(document.get("valid_from")) if isinstance(document, Mapping) else None
 
@@ -367,6 +378,7 @@ def publish(
 
     if replay:
         rel = f"{REPLAY_DIR}/{name}"
+        operation = "reading"
         try:
             existing = target.read(rel)
             if existing is not None:
@@ -374,24 +386,27 @@ def publish(
                     return Outcome(Reason.UNCHANGED, _code(Reason.UNCHANGED, abstained), abstained,
                                    rel, valid_from, document=document)
                 return Outcome(Reason.SLOT_TAKEN, EX_FAILED, abstained, rel, valid_from, document=document)
+            operation = "writing"
             target.put(rel, data)
         except OSError as exc:
             return Outcome(Reason.WRITE_ERROR, EX_FAILED, abstained, rel, valid_from,
-                           error_name=rel, error_text=_strerror(exc), document=document)
+                           error_name=rel, error_text=_strerror(exc), document=document,
+                           error_operation=operation)
         return Outcome(Reason.REPLAYED, _code(Reason.REPLAYED, abstained), abstained, rel, valid_from,
                        document=document)
 
     assert now is not None
     latest_valid_from: datetime | None = None
     moved = False
-    current = LATEST
+    # The file and the operation a failed read or write reports.
+    current, operation = LATEST, "reading"
     try:
         # 2. Read the pointer and the slot's file.
         latest_doc = _decode(target.read(LATEST))
         if isinstance(latest_doc, dict):
             latest_valid_from = _parse_time(latest_doc.get("valid_from"))
-        slot_bytes = target.read(name)
         current = name
+        slot_bytes = target.read(name)
 
         # 3. The slot checks: a different surface for this slot is refused before any write.
         if slot_bytes is not None and _decode(slot_bytes) != parsed:
@@ -403,12 +418,13 @@ def publish(
 
         # 4. The permanent copy first.
         if slot_bytes is None:
+            operation = "writing"
             target.put(name, data)
             slot_bytes = data
 
         # 5. Then the pointer, as a byte copy of the permanent file.
         if latest_valid_from is None or latest_valid_from < valid_from:
-            current = LATEST
+            current, operation = LATEST, "writing"
             target.put(LATEST, slot_bytes)
             moved = True
             reason = Reason.PUBLISHED
@@ -422,7 +438,8 @@ def publish(
     except OSError as exc:
         return finish(Outcome(Reason.WRITE_ERROR, EX_FAILED, abstained, name, valid_from,
                               valid_from if moved else latest_valid_from, moved,
-                              error_name=current, error_text=_strerror(exc), document=document))
+                              error_name=current, error_text=_strerror(exc), document=document,
+                              error_operation=operation))
 
     # 6. Retention, anchored on the pointer and never on a future clock.
     pruned = prune(target, keep_days, min(pointer, now))
@@ -434,7 +451,12 @@ def publish(
 def prune(target: Target, keep_days: int, now: datetime) -> tuple[str, ...]:
     """Delete top-level `surface-*.json.gz` copies whose slot time is before
     `now - keep_days`. Nothing else is ever deleted, and a failed delete is
-    skipped (the next run tries again). Returns the names deleted."""
+    skipped (the next run tries again). Returns the names deleted. Raises
+    ValueError, before touching `target`, unless 1 <= keep_days <= MAX_KEEP_DAYS."""
+    _check_keep_days(keep_days)
+    if keep_days >= now.toordinal():
+        # The cutoff would fall before 0001-01-01, earlier than any file's slot.
+        return ()
     cutoff = now - timedelta(days=keep_days)
     try:
         names = target.names()
@@ -569,6 +591,7 @@ __all__ = [
     "INPUT_NAMES",
     "LATEST",
     "LOCK",
+    "MAX_KEEP_DAYS",
     "REPLAY_DIR",
     "STATUS",
     "STATUS_SCHEMA",

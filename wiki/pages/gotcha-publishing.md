@@ -9,8 +9,8 @@ sources:
   - src/propagation/serving/cycle.py
   - docs/publishing.md
 verified:
-  commit: 825cdcd
-  date: 2026-12-24
+  commit: 10dfddc
+  date: 2026-12-27
 links:
   - interface-prediction-surface
   - gotcha-live-scoring
@@ -56,3 +56,19 @@ the pointer stays stuck. Fix the clock, delete `latest.json.gz` and the
 future `surface-*` files by hand, and the next cycle republishes. This is
 also why a live cycle refuses `--now`. See docs/publishing.md "Failure
 modes".
+
+## Trap 5: an argument used after the pointer moves must be checked before it
+
+`publish()` writes the permanent copy, moves `latest.json.gz`, then prunes and
+writes `status.json`. Anything that can raise in those last two steps leaves a
+moved pointer and a stale `status.json`, and it repeats every cycle. PRO-40
+found one: `now - timedelta(days=keep_days)` overflows above about 739,000
+days, so `--keep-days 999999` crashed after the pointer moved. The bound
+(`MAX_KEEP_DAYS`, see docs/publishing.md "The command") is now checked by the
+argument parser, at the top of `publish()` and in `prune()`, before any read
+or write. A new retention or status argument needs the same up-front check.
+
+A failed read and a failed write share the `write_error` reason, so the
+`failed:` line names the operation (`reading` or `writing`) and the file that
+failed. Set both before each `read` or `put` in `publish()`, never after it.
+See docs/publishing.md "Failure modes".

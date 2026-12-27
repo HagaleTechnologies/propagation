@@ -1,5 +1,5 @@
-"""The publisher's rules (PRO-30 AC1-AC14): the permanent copy, the stable
-pointer, status.json, retention and the output interface."""
+"""The publisher's rules (PRO-30 AC1-AC14, PRO-40 AC3): the permanent copy,
+the stable pointer, status.json, retention and the output interface."""
 from __future__ import annotations
 
 import copy
@@ -9,7 +9,7 @@ import json
 import os
 import re
 import stat
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,12 +20,14 @@ from propagation.serving.publish import (
     DEFAULT_KEEP_DAYS,
     INPUT_NAMES,
     LATEST,
+    MAX_KEEP_DAYS,
     STATUS,
     STATUS_SCHEMA,
     SURFACE_RE,
     DirectoryTarget,
     Reason,
     encode,
+    prune,
     publish,
 )
 
@@ -530,6 +532,50 @@ def test_retention_deletes_only_our_old_names(tmp_path):
                   now=_t("2026-01-20T12:05:00Z"), keep_days=1)
     assert out.pruned == tuple(PLANTED[:5])
     assert (one_day / "surface-20260119T120000Z.json.gz").exists()
+
+
+class Untouchable:
+    """A target that fails the test on any access."""
+
+    def read(self, name):
+        raise AssertionError(f"read {name}")
+
+    def put(self, name, data):
+        raise AssertionError(f"put {name}")
+
+    def names(self):
+        raise AssertionError("names")
+
+    def delete(self, name):
+        raise AssertionError(f"delete {name}")
+
+
+@pytest.mark.parametrize("keep_days", [0, -1, MAX_KEEP_DAYS + 1, 999999, 10**12])
+def test_retention_rejects_out_of_range_days_before_target_access(keep_days):
+    assert MAX_KEEP_DAYS == 36500
+    doc = _surface("2026-01-20T12:00:00Z")
+    message = f"keep_days must be from 1 to 36500: {keep_days}"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        publish(doc, Untouchable(), now=_t("2026-01-20T12:05:00Z"), keep_days=keep_days)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        publish(doc, Untouchable(), now=None, replay=True, keep_days=keep_days)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        prune(Untouchable(), keep_days, _t("2026-01-20T12:05:00Z"))
+
+
+def test_prune_keeps_everything_when_cutoff_predates_datetime_min():
+    year_100 = datetime(100, 1, 1, 12, tzinfo=timezone.utc)
+    assert MAX_KEEP_DAYS >= year_100.toordinal()  # year_100 - 36500 days would overflow
+    mem = DictTarget()
+    planted = ["surface-00010101T000000Z.json.gz", "surface-00500101T000000Z.json.gz",
+               "surface-01000101T000000Z.json.gz"]
+    for name in planted:
+        mem.objects[name] = b"x"
+    assert prune(mem, MAX_KEEP_DAYS, year_100) == ()
+    assert sorted(mem.objects) == planted
+    # One day less leaves a representable cutoff, 0001-01-01T12:00Z, and the normal rule.
+    assert prune(mem, year_100.toordinal() - 1, year_100) == (planted[0],)
+    assert sorted(mem.objects) == planted[1:]
 
 
 def test_retention_skips_failures_and_replays(tmp_path):
