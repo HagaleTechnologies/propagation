@@ -3,6 +3,7 @@ build, and peaks at no more than half its memory. Each memory leg runs in its
 own fresh child process through scripts/measure_step_memory.py, the PRO-32
 harness, on the same precreated labels."""
 import datetime as dt
+import json
 import os
 import subprocess
 import sys
@@ -71,27 +72,58 @@ def _omni() -> pl.DataFrame:
     }, schema_overrides={"time": pl.Datetime("us", "UTC")})
 
 
-def test_bounded_matrix_equals_current_200k():
-    labels = _labels(200_000)
-    assert labels.height == 200_000
-    assert labels.select(_KEY).is_duplicated().any(), "fixture must repeat target keys"
+def _compare_builds(n_rows: int) -> dict:
+    """Build the current and bounded matrices on `_labels(n_rows)` and
+    summarise how they compare. Runs in a child process (see the test)."""
+    labels = _labels(n_rows)
     span = labels["window_start"].max() - labels["window_start"].min()
-    assert span > dt.timedelta(days=20)
     omni = _omni()
     current = build_feature_matrix(labels, full_history=labels, omni=omni, bounded=False)
     bounded = build_feature_matrix(labels, full_history=labels, omni=omni, bounded=True)
-    assert bounded.schema == current.schema
-    assert bounded.columns == current.columns
-    assert bounded.height == current.height
+    same_shape = bounded.schema == current.schema and bounded.height == current.height
     # band_wide_snr_* roll over per-(band, window_start) SNR means, which are
     # not on the 0.5 dB grid; polars' rolling float sums over them differ in
     # the last bits between two runs of the *current* build on identical
     # input, so no build can be bit-equal there. Every other column must be.
     exact = [c for c in current.columns if c not in _BAND_WIDE_SNR]
-    assert bounded.select(exact).equals(current.select(exact))
-    for col in _BAND_WIDE_SNR:
-        assert bounded[col].is_null().equals(current[col].is_null()), col
-        assert (bounded[col] - current[col]).abs().max() <= 1e-9, col
+    return {
+        "labels": labels.height,
+        "duplicate_keys": bool(labels.select(_KEY).is_duplicated().any()),
+        "span_days": span.total_seconds() / 86400,
+        "same_schema": bounded.schema == current.schema,
+        "same_columns": bounded.columns == current.columns,
+        "heights": [current.height, bounded.height],
+        "exact_columns_equal": same_shape and bounded.select(exact).equals(current.select(exact)),
+        "band_wide_nulls_equal": same_shape and all(
+            bounded[c].is_null().equals(current[c].is_null()) for c in _BAND_WIDE_SNR
+        ),
+        "band_wide_max_abs_diff": max(
+            ((bounded[c] - current[c]).abs().max() or 0.0) if same_shape else float("inf")
+            for c in _BAND_WIDE_SNR
+        ),
+    }
+
+
+def test_bounded_matrix_equals_current_200k():
+    # Built in a child: on Linux a child's ru_maxrss starts at its parent's
+    # high-water mark, so holding two 200k matrices in the pytest process
+    # would inflate every later child-process memory test in the session.
+    proc = subprocess.run(
+        [sys.executable, __file__, "--compare", "200000"],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 0, f"compare child failed:\n{proc.stdout}\n{proc.stderr}"
+    summary = json.loads(proc.stdout.strip().splitlines()[-1])
+    print(summary)
+    assert summary["labels"] == 200_000
+    assert summary["duplicate_keys"], "fixture must repeat target keys"
+    assert summary["span_days"] > 20
+    assert summary["same_schema"]
+    assert summary["same_columns"]
+    assert summary["heights"][0] == summary["heights"][1]
+    assert summary["exact_columns_equal"]
+    assert summary["band_wide_nulls_equal"]
+    assert summary["band_wide_max_abs_diff"] <= 1e-9
 
 
 def _measure(tmp_path: Path, n_spots: int, n_labels: int) -> tuple[float, float, str]:
@@ -136,3 +168,7 @@ def test_matrix_memory_ratio_200k(tmp_path):
 )
 def test_matrix_memory_ratio_1m(tmp_path):
     _assert_ratio(tmp_path, n_spots=60_000, n_labels=1_000_000)
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--compare"]:
+    print(json.dumps(_compare_builds(int(sys.argv[2]))))

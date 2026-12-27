@@ -50,6 +50,14 @@ sorts its output.
 2.37 million. Exact-size fixtures must slice the sorted labels
 (`--max-label-rows`), not tune `--spots`.
 
-## Trap 5: polars 2 renamed Series.argmax
+## Trap 5: a child's ru_maxrss starts at its parent's high-water mark
+
+On Linux a spawned child reports `ru_maxrss` no lower than the spawning
+process's peak RSS. A test that builds big frames inside the pytest process
+inflates every later child-process memory test in the same session: the
+PRO-32 fit test's batch leg read 1,765.4 MiB instead of about 660 MiB after
+an in-process 200k matrix build. Build large fixtures in a child too.
+
+## Trap 6: polars 2 renamed Series.argmax
 
 It is `Series.arg_max` in polars 2.x.
