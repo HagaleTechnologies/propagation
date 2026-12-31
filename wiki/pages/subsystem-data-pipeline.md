@@ -71,8 +71,8 @@ docs/DECISIONS/0008-live-spaceweather-frame.md. Both sources stamp rows at
 period start; since PRO-23 the feature code reads each value from its period
 end plus 5 minutes (ADR 0012, [[gotcha-spaceweather-availability]]), so the
 live frame's newest finished period feeds the "now" features. The live
-scorer's bridge stays until PRO-34, see docs/serving.md and
-[[gotcha-live-scoring]].
+scorer fills a late feed's unpublished hours within the ADR 0017 limits, see
+docs/serving.md and [[gotcha-live-scoring]].
 
 **Cross-source dedup**: key `(dx_call, de_call, band, mode, window)`;
 source priority `wsprnet > rbn > pskreporter > cqdx`. Applied before labeling

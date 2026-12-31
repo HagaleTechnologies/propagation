@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-27T20:04:01Z",
-  "head_commit": "c29fcac",
+  "generated_at": "2026-12-28T11:31:57Z",
+  "head_commit": "7ee2644",
   "pages": [
     {
       "hash": "sha256:eebe8dc967e6a0c6fc179da2849d4275b78f6fbd4c785034ffcdf62b5c3545e1",
@@ -294,7 +294,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:0ec84f11f4d1411a49b74dfdfc260c3cb8238b6b05a6328e5e65976acb3a7a9d",
+      "hash": "sha256:be01bd483c18746879f471cfefd75f7f8639fe7e3f2b118e0bbac75ba39effe6",
       "id": "gotcha-live-scoring",
       "kind": "gotcha",
       "links": [
@@ -309,7 +309,8 @@
         "src/propagation/serving/score.py",
         "docs/serving.md",
         "docs/SPEC-contract-notes.md",
-        "src/propagation/features/matrix.py"
+        "src/propagation/features/matrix.py",
+        "docs/DECISIONS/0017-live-space-weather-fill-limits.md"
       ],
       "status": "current",
       "title": "What will bite you when scoring a live prediction surface from recent spots?",
@@ -590,7 +591,7 @@
       "visibility": "private"
     },
     {
-      "hash": "sha256:8ca4919199f3a643523e55e8b2cffc07ba43a71ee098e272109ccce0c1119dd0",
+      "hash": "sha256:2dcf00533d27fc75b91b09e6fa2f759e2435463e7450ee0a45196da62827c54e",
       "id": "subsystem-data-pipeline",
       "kind": "subsystem",
       "links": [

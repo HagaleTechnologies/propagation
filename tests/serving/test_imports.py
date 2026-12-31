@@ -45,6 +45,11 @@ def test_score_uses_only_the_shared_builders():
         ("propagation.features.universe", "build_universe"),
         ("propagation.features.uptime", "build_receiver_uptime"),
         ("propagation.features.history", "BAND_ORDER"),
+        # Read-only constants the space-weather fill measures its limits with
+        # (PRO-34, ADR 0017); no feature builder.
+        ("propagation.features.spaceweather", "AVAILABILITY_DELAY"),
+        ("propagation.features.spaceweather", "KP_TOLERANCE"),
+        ("propagation.features.spaceweather", "F107_TOLERANCE"),
     }
     used = _names(path)
     for builder in ("build_feature_matrix", "build_labels", "build_universe", "build_receiver_uptime"):

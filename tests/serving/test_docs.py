@@ -79,7 +79,7 @@ def test_serving_doc_states_each_limit():
         assert f"{limit:,}" in row, f"{name}: limit {limit:,} missing"
 
 
-def test_serving_doc_states_history_bridge_threads_and_claims():
+def test_serving_doc_states_history_fill_threads_and_claims():
     text = SERVING.read_text(encoding="utf-8")
     assert "python -m propagation.serving.score" in text
     command = _section(text, "## The command")
@@ -88,18 +88,36 @@ def test_serving_doc_states_history_bridge_threads_and_claims():
     reads = _section(text, "## What it reads")
     assert "24h30m" in reads
     assert "same_hour_yesterday_open" in reads
-    bridge = _section(text, "## The space-weather bridge")
-    assert "PRO-34" in bridge
-    assert "filled_hours" in bridge
+    fill = _section(text, "## The space-weather fill")
+    for needle in ("PRO-34", "filled_hours", "0017", "3 h", "4 h", "48 h"):
+        assert needle in fill, needle
     # PRO-23: the feature code reads the newest finished period (ADR 0012).
-    assert "0012" in bridge
-    assert "matches at most one" not in bridge
+    assert "0012" in fill
+    assert "matches at most one" not in fill
+    assert "anchor hour" not in fill
+    assert "the bridge below" not in _section(text, "## Freshness limits and abstention")
+    assert "filled 4 h" not in text
     running = _section(text, "## Running it")
     assert "OMP_NUM_THREADS" in running
     assert "PRO-26" in running
     claims = _section(text, "## What this does not claim")
     assert "no quality claim" in claims
     assert "R2" in claims
+
+
+def test_adr_0017_records_the_fill_limits():
+    decisions = REPO / "docs" / "DECISIONS"
+    matches = sorted(decisions.glob("0017-*.md"))
+    assert len(matches) == 1, matches
+    text = matches[0].read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert "Live forecasts use solar wind data up to 3 hours old, then treat it as missing." in flat
+    for needle in ("PRO-34", "PRO-53", "fill_space_weather", "KP_TOLERANCE", "F107_TOLERANCE",
+                   "3 h", "4 h", "48 h"):
+        assert needle in text, needle
+    for adr in ("0012-*.md", "0008-*.md"):
+        (path,) = decisions.glob(adr)
+        assert "0017" in path.read_text(encoding="utf-8"), path.name
 
 
 def test_contract_notes_define_live_surfaces():

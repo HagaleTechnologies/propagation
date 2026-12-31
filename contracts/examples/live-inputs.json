@@ -77,35 +77,35 @@
       "age_s": 14820,
       "limit_s": 21600,
       "status": "ok",
-      "filled_hours": 4
+      "filled_hours": 0
     },
     "f107": {
       "newest": "2026-01-20T11:00:00Z",
       "age_s": 4020,
       "limit_s": 172800,
       "status": "ok",
-      "filled_hours": 1
+      "filled_hours": 0
     },
     "bz_gsm": {
       "newest": "2026-01-20T11:00:00Z",
       "age_s": 4020,
       "limit_s": 21600,
       "status": "ok",
-      "filled_hours": 1
+      "filled_hours": 0
     },
     "solar_wind_speed": {
       "newest": "2026-01-20T11:00:00Z",
       "age_s": 4020,
       "limit_s": 21600,
       "status": "ok",
-      "filled_hours": 1
+      "filled_hours": 0
     },
     "dst": {
       "newest": "2026-01-20T11:00:00Z",
       "age_s": 4020,
       "limit_s": 21600,
       "status": "ok",
-      "filled_hours": 1
+      "filled_hours": 0
     },
     "null_features": []
   }

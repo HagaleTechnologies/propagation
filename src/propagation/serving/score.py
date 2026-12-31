@@ -59,6 +59,7 @@ from propagation.data.spaceweather import SPACEWEATHER_SCHEMA, FeedStatus, fetch
 from propagation.features.history import BAND_ORDER
 from propagation.features.labels import build_labels
 from propagation.features.matrix import FEATURE_COLUMNS, build_feature_matrix, retarget_feature_matrix
+from propagation.features.spaceweather import AVAILABILITY_DELAY, F107_TOLERANCE, KP_TOLERANCE
 from propagation.features.universe import build_universe
 from propagation.features.uptime import build_receiver_uptime
 from propagation.models.bundle import ModelBundle
@@ -87,6 +88,28 @@ ACTIVE_LOOKBACK = timedelta(hours=24)
 HISTORY_LOOKBACK = timedelta(hours=24, minutes=30)
 VALID_FOR = timedelta(minutes=30)
 _HOUR = timedelta(hours=1)
+# How long the scorer carries an input's newest value over hours its feed
+# has not published yet (docs/DECISIONS/0017-live-space-weather-fill-limits.md).
+# Measured like the feature tolerances: from the value's availability time
+# (period end + AVAILABILITY_DELAY) to valid_from, inclusive. Kp and F10.7
+# use their training tolerances; solar wind and Dst get 3 hours (owner
+# decision on PRO-34, 2026-12-30) against the 1-hour training tolerance.
+HOURLY_FILL_LIMIT = timedelta(hours=3)
+FILL_LIMITS: dict[str, timedelta] = {
+    "kp": KP_TOLERANCE,
+    "f107": F107_TOLERANCE,
+    "bz_gsm": HOURLY_FILL_LIMIT,
+    "solar_wind_speed": HOURLY_FILL_LIMIT,
+    "dst": HOURLY_FILL_LIMIT,
+}
+# The period each value describes, as add_spaceweather_features groups it.
+_PERIODS: dict[str, tuple[str, timedelta]] = {
+    "kp": ("3h", timedelta(hours=3)),
+    "f107": ("1d", timedelta(days=1)),
+    "bz_gsm": ("1h", _HOUR),
+    "solar_wind_speed": ("1h", _HOUR),
+    "dst": ("1h", _HOUR),
+}
 
 CELL_KEY = ["tx_field", "rx_field", "band"]
 REFERENCE = {"cell_scheme": "maidenhead-field", "snr": "ft8eq-2500hz-100w"}
@@ -316,7 +339,7 @@ def live_feature_matrices(
             yield h, retarget_feature_matrix(base, valid_from + timedelta(seconds=h))
 
 
-# --- inputs, freshness and the space-weather bridge ----------------------
+# --- inputs, freshness and the space-weather fill ------------------------
 
 
 def _status(newest: datetime | None, now: datetime, limit_s: int, error: str | None = None) -> InputStatus:
@@ -367,44 +390,61 @@ def abstains_on(statuses: Mapping[str, InputStatus]) -> list[str]:
     return out
 
 
-def bridge_space_weather(
+def fill_space_weather(
     space_weather: pl.DataFrame,
-    anchor: datetime,
+    valid_from: datetime,
     now: datetime,
-    statuses: Mapping[str, InputStatus],
 ) -> tuple[pl.DataFrame, dict[str, int]]:
-    """Carry each fresh input's newest value forward to the anchor hour.
+    """Fill the hours a late feed has not published yet, within FILL_LIMITS.
 
-    The live SWPC frame ends 1 to 2 hours before `now`. Since ADR 0012 the
-    features read the newest finished period, so with current feeds this
-    changes no feature; it still carries a value forward when a feed lags.
-    Rows stamped after `now`
-    are dropped; null hourly rows are appended up to `anchor` when the frame
-    ends before it; then, for each input whose status is ok, rows after its
-    newest value up to and including `anchor` take that value. Interior gaps
-    are never filled. Returns the frame and the hours filled per input.
-    Delete this once PRO-34 changes the feature code."""
+    A late feed's unpublished hours are null rows, and the feature code reads
+    a period with only null rows as null, which hides older values. For each
+    input this finds the newest value whose period is available at
+    `valid_from` (period end + AVAILABILITY_DELAY at or before it) and writes
+    it into the later rows whose periods are also available at `valid_from`.
+    It does so only while that value became available no more than the
+    input's fill limit before `valid_from` (3 h for Bz, solar wind speed and
+    Dst; 4 h for Kp; 48 h for F10.7, inclusive). Past the limit nothing is
+    written and the input's features stay null. Interior gaps before the
+    newest value and periods not yet available at `valid_from` are left as
+    they are, so no value reaches a feature before it was available.
+
+    Rows stamped after `now` are dropped. A frame that ends before the newest
+    hour available at `valid_from` (a short Parquet file) gets null rows
+    appended through that hour, so file and live frames follow one rule.
+    Returns the frame and, per input, the number of hours written: 0 when
+    the feeds are current."""
     now = _to_utc_seconds(now)
     frame = space_weather.filter(pl.col("time") <= now).sort("time")
-    last = _as_datetime(frame["time"].max()) if frame.height else None
-    if last is not None and last < anchor:
+    filled: dict[str, int] = {name: 0 for name in SPACE_WEATHER_INPUTS}
+    if frame.height == 0:
+        return frame, filled
+    newest_available = _floor_hour(valid_from - _HOUR - AVAILABILITY_DELAY)
+    last = _as_datetime(frame["time"].max())
+    if last is not None and last < newest_available:
         hours = []
         t = last + _HOUR
-        while t <= anchor:
+        while t <= newest_available:
             hours.append(t)
             t += _HOUR
         pad = pl.DataFrame({"time": hours}, schema={"time": SPACEWEATHER_SCHEMA["time"]}).with_columns(
             [pl.lit(None, dtype=SPACEWEATHER_SCHEMA[c]).alias(c) for c in SPACE_WEATHER_INPUTS]
         )
         frame = pl.concat([frame, pad.select(frame.columns)], how="vertical_relaxed")
-    filled: dict[str, int] = {}
     for name in SPACE_WEATHER_INPUTS:
-        st = statuses[name]
-        if st.status != "ok" or st.newest is None:
-            filled[name] = 0
+        every, length = _PERIODS[name]
+        available_at = pl.col("time").dt.truncate(every) + length + AVAILABILITY_DELAY
+        readable = available_at <= valid_from
+        source = frame.filter(readable & pl.col(name).is_not_null())
+        if source.height == 0:
             continue
-        value = frame.filter((pl.col("time") == st.newest) & pl.col(name).is_not_null())[name][-1]
-        target = (pl.col("time") > st.newest) & (pl.col("time") <= anchor)
+        newest = source.tail(1).select("time", name, available_at.alias("_available_at"))
+        stamp = _as_datetime(newest["time"].item())
+        value = newest[name].item()
+        stamp_available = _as_datetime(newest["_available_at"].item())
+        if stamp is None or stamp_available is None or valid_from - stamp_available > FILL_LIMITS[name]:
+            continue
+        target = readable & (pl.col("time") > stamp)
         filled[name] = frame.filter(target).height
         frame = frame.with_columns(
             pl.when(target).then(pl.lit(value, dtype=SPACEWEATHER_SCHEMA[name])).otherwise(pl.col(name)).alias(name)
@@ -476,15 +516,14 @@ def score(
     abstained_on = abstains_on(statuses)
     labels = live_labels(spots, bands)
     cells = bundle.assign_confidence(active_cells(labels, valid_from))
-    anchor = _floor_hour(valid_from)
-    bridged, filled = bridge_space_weather(space_weather, anchor, generated_at, statuses)
+    space_weather_filled, filled = fill_space_weather(space_weather, valid_from, generated_at)
 
     horizons = bundle.horizons_s
     probabilities = cells
     null_features: list[str] | None = None
     if not abstained_on and cells.height:
         all_null: set[str] | None = None
-        for h, matrix in live_feature_matrices(cells, labels, bridged, valid_from, horizons):
+        for h, matrix in live_feature_matrices(cells, labels, space_weather_filled, valid_from, horizons):
             nulls = {c for c in SPACE_WEATHER_FEATURES if matrix[c].null_count() == matrix.height}
             all_null = nulls if all_null is None else all_null & nulls
             predicted = bundle.predict(matrix, h).select(*CELL_KEY, pl.col("p_open").alias(f"p_{h}"))
@@ -688,6 +727,8 @@ if __name__ == "__main__":
 
 __all__ = [
     "EX_USAGE",
+    "FILL_LIMITS",
+    "HOURLY_FILL_LIMIT",
     "INPUT_ORDER",
     "LIMITS_S",
     "InputStatus",
@@ -695,8 +736,8 @@ __all__ = [
     "ScoreResult",
     "abstains_on",
     "active_cells",
-    "bridge_space_weather",
     "check_inputs",
+    "fill_space_weather",
     "issue_times",
     "live_feature_matrix",
     "live_feature_matrices",
