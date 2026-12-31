@@ -31,13 +31,46 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # dependabot/fetch-metadata outputs are safe (controlled by GitHub, not user input)
+      - name: Classify update for automatic admission
+        id: policy
+        if: always()
+        env:
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          echo 'decision=review' >> "$GITHUB_OUTPUT"
+          if [ "$UPDATE_TYPE" = 'version-update:semver-major' ]; then
+            echo 'reason=major update' >> "$GITHUB_OUTPUT"
+          elif [ "$ECOSYSTEM" = 'github_actions' ] &&
+               { [ "$UPDATE_TYPE" = 'version-update:semver-minor' ] || [ "$UPDATE_TYPE" = 'version-update:semver-patch' ]; }; then
+            echo 'decision=allow' >> "$GITHUB_OUTPUT"
+          elif [ "$ECOSYSTEM" = 'uv' ] &&
+               { [ "$UPDATE_TYPE" = 'version-update:semver-minor' ] || [ "$UPDATE_TYPE" = 'version-update:semver-patch' ]; }; then
+            # Scalar versions describe only the first member of a grouped PR.
+            # Requiring both numeric versions also holds 0.x -> 1.x releases.
+            if jq -e 'type == "array" and length > 0 and all(.[];
+                .packageEcosystem == "uv" and
+                (.updateType == "version-update:semver-minor" or .updateType == "version-update:semver-patch") and
+                (.newVersion | type == "string" and test("^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$")) and
+                (.prevVersion | type == "string" and test("^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$")))' \
+                <<< "$DEPENDENCIES_JSON" >/dev/null 2>&1; then
+              echo 'decision=allow' >> "$GITHUB_OUTPUT"
+            else
+              echo 'reason=uv metadata contains a pre-1.0 or unclassifiable release' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo 'reason=missing or unsupported Dependabot metadata' >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only the explicit allow decision can vet or admit a PR. The classifier
+      # defaults to review when metadata is missing or cannot be parsed.
       # Positive signal, not a negative exclusion: the native-queue admission gate for
       # dependabot[bot] requires THIS label to be present, rather than relying on
       # `needs-review`'s absence -- if this workflow is delayed or fails before reaching this
       # step, the PR simply never gets vetted and never queues, instead of queueing by default.
       - name: Mark minor/patch update as vetted
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        if: steps.policy.outputs.decision == 'allow'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -70,7 +103,7 @@ jobs:
       # in auto-merge-trigger.yml -- accepted the same way this workflow's own label
       # action already accepts it, since no other credential is available here at all.
       - name: Admit the vetted PR to the native merge queue
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        if: steps.policy.outputs.decision == 'allow'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -211,42 +244,44 @@ jobs:
           # queued behind this one) re-classifies and re-evaluates it correctly.
           arm_auto_merge "$PR_URL" --auto --squash --match-head-commit "$HEAD_SHA"
 
-      - name: Label major updates for review
-        if: steps.metadata.outputs.update-type == 'version-update:semver-major'
+      - name: Label held updates for review
+        if: always() && steps.policy.outputs.decision != 'allow'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           PREV_VER: ${{ steps.metadata.outputs.previous-version }}
           NEW_VER: ${{ steps.metadata.outputs.new-version }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          HOLD_REASON: ${{ steps.policy.outputs.reason }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          # A grouped update can be reclassified from minor/patch to major
-          # on a later Dependabot refresh of the SAME PR -- remove any
-          # stale positive vetting signal from an earlier classification,
-          # or the PR could still satisfy the native admission gate despite
-          # no longer being minor/patch. Unlike --add-label, gh pr edit
-          # --remove-label on a label that doesn't exist YET on the repo
-          # (e.g. the very first Dependabot PR ever happens to be major, so
-          # the minor/patch step above never ran) errors out -- which,
-          # under GitHub Actions' default `bash -e`, would abort this step
-          # before major-update/needs-review ever gets applied. Create the
-          # label defensively here too (idempotent, same as the minor/patch
-          # step) so it's guaranteed to exist before either path touches it.
-          gh label create "dependabot-vetted" --repo "$GITHUB_REPOSITORY" --color 0e8a16 \
-            --description "Required by auto-merge-trigger.yml's dependabot admission gate; applied for minor/patch bumps only" \
-            >/dev/null 2>&1 || true
-          gh pr edit "$PR_URL" --add-label "major-update,needs-review" --remove-label "dependabot-vetted"
-          gh pr comment "$PR_URL" --body "Major version bump: ${DEP_NAMES} (${PREV_VER} -> ${NEW_VER}). Requires manual review before merge."
+          echo "::notice::Holding Dependabot PR for review: $HOLD_REASON"
+          gh label create "needs-review" --repo "$GITHUB_REPOSITORY" --color d93f0b >/dev/null 2>&1 || true
+          labels=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '.[].name')
+          if grep -qxF 'dependabot-vetted' <<< "$labels"; then
+            gh pr edit "$PR_URL" --remove-label 'dependabot-vetted'
+            labels=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '.[].name')
+            if grep -qxF 'dependabot-vetted' <<< "$labels"; then
+              echo '::error::dependabot-vetted remains after removal' >&2
+              exit 1
+            fi
+          fi
+          gh pr edit "$PR_URL" --add-label 'needs-review'
+          if [ "$UPDATE_TYPE" = 'version-update:semver-major' ]; then
+            gh label create "major-update" --repo "$GITHUB_REPOSITORY" --color b60205 >/dev/null 2>&1 || true
+            gh pr edit "$PR_URL" --add-label 'major-update'
+            gh pr comment "$PR_URL" --body "Major version bump: ${DEP_NAMES} (${PREV_VER} -> ${NEW_VER}). Requires manual review before merge."
+          fi
 
       # Disarm inline, right here, for the exact same reason the admission step above is
       # inline (Codex P1, found reviewing this PR): the label removal above runs with
       # GITHUB_TOKEN, so it can never trigger auto-merge-trigger.yml's own `unlabeled:
       # dependabot-vetted` handling. Without this, a Dependabot PR that was admitted while
       # vetted, then reclassified to major mid-queue (a grouped update's later refresh),
-      # would stay armed or queued indefinitely despite no longer being trusted -- exactly the
-      # security gap the continuous re-check exists to close.
+      # would stay armed or queued indefinitely despite no longer being trusted.
       #
-      # always() is required, not optional decoration (Codex P1, round 4): GitHub Actions
+      # always() is required, including when metadata or label handling fails. GitHub Actions
       # applies a default guard that auto-skips a step whenever a PRIOR step in the same job
       # failed, regardless of this step's own `if:` -- unless that `if:` includes a
       # status-check function. The preceding "Label major updates for review" step can fail
@@ -255,8 +290,8 @@ jobs:
       # always() here, this disarm step would then be skipped entirely, leaving a PR that just
       # lost its vetting label still armed or queued. Same class of bug already documented and
       # fixed in ci.yml's own test/wiki-lint jobs.
-      - name: Disarm/dequeue the reclassified PR
-        if: always() && steps.metadata.outputs.update-type == 'version-update:semver-major'
+      - name: Disarm/dequeue the held PR
+        if: always() && steps.policy.outputs.decision != 'allow'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -9,11 +9,10 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Python packages in pyproject.toml / uv.lock (PRO-20). Same shape as osint's
-  # uv entry: weekly on Monday, minor and patch updates in one grouped PR, majors
-  # alone (dependabot-auto-merge.yml labels those needs-review). The 4-day
-  # cooldown is the fleet default: a release must be 4 days old before
-  # Dependabot proposes it. Cooldown does not delay security updates.
+  # PRO-22: direct dependencies below 1.0 get individual PRs for Tony's review.
+  # Keep this list aligned with the root project's direct pins in uv.lock.
+  # Other minor/patch updates remain grouped and eligible for auto-merge.
+  # Cooldown does not delay security updates.
   - package-ecosystem: uv
     directory: /
     schedule:
@@ -24,4 +23,5 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+        exclude-patterns: ["dxentity", "httpx", "rfc3339-validator", "ruff"]
     open-pull-requests-limit: 5
