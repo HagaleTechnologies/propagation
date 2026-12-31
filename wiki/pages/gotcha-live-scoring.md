@@ -9,6 +9,7 @@ sources:
   - docs/serving.md
   - docs/SPEC-contract-notes.md
   - src/propagation/features/matrix.py
+  - docs/DECISIONS/0017-live-space-weather-fill-limits.md
 verified:
   commit: 9dfcfe4
   date: 2026-12-26
@@ -42,10 +43,12 @@ only 24 hours turns that feature from 0 into null. The scorer reads 24h30m.
 `fetch_swpc_live` uses finished periods only. Since PRO-23 the feature code
 reads the newest finished period directly (ADR 0012, see
 [[gotcha-spaceweather-availability]]), so those rows feed the "now" features.
-The scorer still bridges each fresh input's newest value up to the anchor
-hour, never into interior gaps, and records `filled_hours`; with current
-feeds that changes no feature. The bridge stays until PRO-34 removes it. See
-docs/serving.md "The space-weather bridge".
+When a feed is late, its unpublished hours are null rows that hide older
+values from the feature code. The scorer fills them with the newest value for
+at most 3 h (solar wind, Dst), 4 h (Kp) or 48 h (F10.7), then leaves the
+features null (PRO-34). `filled_hours` is 0 with current feeds. See
+docs/serving.md "The space-weather fill" and
+docs/DECISIONS/0017-live-space-weather-fill-limits.md.
 
 ## Trap 4: bundle bands only, and never an empty feature matrix
 

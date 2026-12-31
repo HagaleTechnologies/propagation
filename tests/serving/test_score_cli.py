@@ -239,8 +239,47 @@ def test_live_space_weather_records_feed_errors(live_case, tmp_path, capsys, mon
     assert inputs["dst"]["status"] == "missing"
     assert inputs["dst"]["error"] == "HTTPStatusError: 503 Service Unavailable"
     assert "dst_now" in inputs["null_features"]
-    assert inputs["kp"]["filled_hours"] >= 1
+    for name in ("kp", "f107", "bz_gsm", "solar_wind_speed"):
+        assert inputs[name]["filled_hours"] == 0, name
     assert "error: HTTPStatusError: 503 Service Unavailable" in printed
+
+
+def test_summary_prints_filled_hours_only_when_the_fill_ran(live_case, tmp_path, capsys):
+    # The live grid at 12:07 ends at 11:00; with solar wind and Dst 2 hours
+    # late (newest 09:00) the fill writes the 10:00 hour, the newest hour
+    # available at valid_from 12:00.
+    current = live_case.space_weather.filter(pl.col("time") <= datetime(2026, 1, 20, 11, tzinfo=timezone.utc))
+    hourly = ("bz_gsm", "solar_wind_speed", "dst")
+    lagged = current.with_columns(
+        [
+            pl.when(pl.col("time") > datetime(2026, 1, 20, 9, tzinfo=timezone.utc)).then(None)
+            .otherwise(pl.col(c)).alias(c)
+            for c in hourly
+        ]
+    )
+    printed = {}
+    for label, frame in (("current", current), ("lagged", lagged)):
+        path = tmp_path / f"sw_{label}.parquet"
+        frame.write_parquet(path)
+        out = tmp_path / f"{label}.json"
+        assert main(_args(live_case, live_case.spots_dir, out, space_weather=path)) == 0
+        printed[label] = capsys.readouterr().out
+    def input_rows(text: str) -> dict[str, str]:
+        # The input table only: the first line names the output path, which
+        # can itself contain "filled".
+        return {
+            line.split()[0]: line for line in text.splitlines()[1:]
+            if line.split()[:1] and line.split()[0] in score_mod.INPUT_ORDER
+        }
+
+    current_rows, lagged_rows = input_rows(printed["current"]), input_rows(printed["lagged"])
+    assert set(current_rows) == set(lagged_rows) == set(score_mod.INPUT_ORDER)
+    assert not any("filled" in line for line in current_rows.values())
+    for name, line in lagged_rows.items():
+        if name in hourly:
+            assert line.rstrip().endswith("filled 1 h"), line
+        else:
+            assert "filled" not in line, line
 
 
 def test_example_inputs_block_matches_scorer(live_case):

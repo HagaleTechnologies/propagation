@@ -92,6 +92,9 @@ feature) and `tests/test_leakage.py::test_spaceweather_value_is_used_from_period
   have not ended by `valid_from`. When a feed lags past a tolerance it
   carries the last known value forward within the freshness limits, which is
   a stale value, not a later one.
+- Update (PRO-34, ADR 0017): `fill_space_weather` replaces the bridge and
+  carries a late feed's newest value for at most 3 h (solar wind, Dst), 4 h
+  (Kp) or 48 h (F10.7).
 - Eval and training scripts fetch OMNI2 for the train/eval years only, so
   the first hour (hourly means), 3 h 05 min (Kp) and 24 h 05 min (F10.7) of
   a fetched range are now null. LightGBM accepts nulls; fetching the

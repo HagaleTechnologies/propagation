@@ -135,11 +135,15 @@ can explain a null surface.
   - `status` — `ok`, `too_old` when `age_s > limit_s`, or `missing` when
     there is no value at all.
 - `spots` also has `files` (hourly files read) and `rows` (spot rows used).
-- Each space-weather input also has `filled_hours`: the trailing hours, up to
-  the hour of `valid_from`, that carried the newest value forward (the live
-  frame lags by 1 to 2 hours; docs/serving.md explains the bridge). When the
-  live SWPC feed for that input failed, it also has `error`, the feed's
-  one-line error.
+- Each space-weather input also has `filled_hours`: the hours the scorer
+  filled with the input's newest value because its feed had not published
+  them yet. The scorer fills only hours whose value would already be
+  available at `valid_from`, and only while that newest value became
+  available no more than 3 hours (`bz_gsm`, `solar_wind_speed`, `dst`), 4
+  hours (`kp`) or 48 hours (`f107`) before `valid_from`. Past that the
+  input's features are null and listed in `null_features` (docs/serving.md
+  explains the fill). It is 0 when the feeds are current. When the live SWPC
+  feed for that input failed, it also has `error`, the feed's one-line error.
 - `inputs.null_features` — the space-weather model features that were null
   for every cell, or `null` when no feature matrix was built (abstained, or
   zero cells).

@@ -55,7 +55,8 @@ finished document and writes nothing if it reports a problem
 problem lines). This also enforces the validator's cell and horizon-slot
 limits on live output.
 
-Sample output (a space-weather frame that lags like the live SWPC frame):
+Sample output (a space-weather frame that lags like the live SWPC frame, with
+its solar wind and Dst feeds 2 hours late, so their newest value is 09:00):
 
 ```console
 $ python -m propagation.serving.score --bundle bundle/gbt-2026.01.19 --spots-dir spots \
@@ -63,14 +64,14 @@ $ python -m propagation.serving.score --bundle bundle/gbt-2026.01.19 --spots-dir
 scored: lagged.json
   model gbt version 2026.01.19, trained through 2026-01-18
   valid 2026-01-20T12:00:00Z to 2026-01-20T12:30:00Z, generated 2026-01-20T12:07:00Z
-  128 cells x 2 horizons (horizons_s 0, 10800)
+  72 cells x 2 horizons (horizons_s 0, 10800)
   input            status   newest                      age     limit
-  spots            ok       2026-01-20T12:06:59Z    0:00:00   0:30:00  26 files, 48,533 rows
-  kp               ok       2026-01-20T08:00:00Z    4:07:00   6:00:00  filled 4 h
-  f107             ok       2026-01-20T11:00:00Z    1:07:00  48:00:00  filled 1 h
-  bz_gsm           ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
-  solar_wind_speed ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
-  dst              ok       2026-01-20T11:00:00Z    1:07:00   6:00:00  filled 1 h
+  spots            ok       2026-01-20T12:06:58Z    0:00:02   0:30:00  26 files, 15,187 rows
+  kp               ok       2026-01-20T11:00:00Z    1:07:00   6:00:00
+  f107             ok       2026-01-20T11:00:00Z    1:07:00  48:00:00
+  bz_gsm           ok       2026-01-20T09:00:00Z    3:07:00   6:00:00  filled 1 h
+  solar_wind_speed ok       2026-01-20T09:00:00Z    3:07:00   6:00:00  filled 1 h
+  dst              ok       2026-01-20T09:00:00Z    3:07:00   6:00:00  filled 1 h
 ```
 
 An abstained run prints `abstained:` instead of `scored:` and ends with a
@@ -137,8 +138,9 @@ Each input's age is measured from its newest value to `now`. Limits:
 
 An age equal to the limit is `ok`; one second more is `too_old`. Spots that
 are `too_old` or `missing` abstain. A space-weather input that is `too_old`
-abstains: the bridge below would otherwise carry a stale value forward as
-current. A space-weather input that is `missing` (no value in the frame at
+abstains (PRO-29's rule; PRO-53 asks whether it should score with that
+input's features null instead). The fill below never carries a value that
+old, so its features would be null anyway. A space-weather input that is `missing` (no value in the frame at
 all, for example a dead SWPC feed) does not abstain: its features go to the
 model as null, which the model accepts, and the `inputs` block records them in
 `null_features`.
@@ -148,32 +150,56 @@ Abstaining writes a valid file with the full cell list and `confidence`, every
 is not run when abstaining or when there are no cells (`build_feature_matrix`
 raises on an empty target frame).
 
-## The space-weather bridge
+## The space-weather fill
 
 `fetch_swpc_live` uses finished periods only, so its newest row is 1 to 2
 hours behind `now`. Since PRO-23 the feature code reads each value from its
 period end plus 5 minutes
 (docs/DECISIONS/0012-spaceweather-features-join-on-availability-time.md), so
-the newest live rows feed the "now" features directly. The scorer still
-bridges the frame up to the anchor hour without touching the feature code:
+with current feeds the newest live rows feed the "now" features directly and
+the fill changes nothing.
 
-- rows stamped after `now` are dropped;
-- if the frame ends before the anchor hour (`valid_from` floored to the hour),
-  null hourly rows are appended up to it;
-- for each input whose status is `ok`, rows after its newest value, up to and
-  including the anchor hour, are set to that value.
+When a feed is late, the hours it has not published yet are null rows in the
+frame, and the feature code reads a period with only null rows as null. That
+hides the older values behind it. Before building features the scorer fills
+those hours (PRO-34,
+docs/DECISIONS/0017-live-space-weather-fill-limits.md):
 
-Interior nulls and gaps before an input's newest value are never filled. The
-number of hours filled per input is recorded as `filled_hours`; Kp is often
-filled for 3 or 4 hours because its 3-hour block ends late. When the frame
-already has a value at the anchor hour for every input the bridge changes
-nothing (the OMNI2 case). With current feeds the bridge changes no feature
-either: the rows it appends belong to periods that have not ended by
-`valid_from`, so ADR 0012's rule does not read them yet. When a feed's newest
-value is older than its feature tolerance, a bridged row carries that value
-forward within the freshness limits; that is a stale value, never a later
-one. `filled_hours` counts the hours the bridge wrote, whether or not a
-feature read them. Removing the bridge is tracked as PRO-34.
+- for each input it takes the newest value whose period is available at
+  `valid_from` (period end plus 5 minutes at or before `valid_from`);
+- it writes that value into the later rows whose periods are also available
+  at `valid_from`;
+- it does so only while that value became available no more than the input's
+  fill limit before `valid_from`, inclusive.
+
+| Input | Fill limit | Feature-code tolerance (training) | Freshness limit before abstaining |
+|---|---|---|---|
+| `bz_gsm`, `solar_wind_speed`, `dst` | 3 h | 1 h | 6 h |
+| `kp` | 4 h | 4 h | 6 h |
+| `f107` | 48 h | 48 h | 48 h |
+
+For example, at `valid_from` 14:15 the 11:00 hour of solar wind (available
+12:05, 2 h 10 min earlier) feeds `bz_gsm_now`; the 10:00 hour (available
+11:05, 3 h 10 min earlier) does not, and the feature is null. On the
+15-minute issue grid an hour H is used through `valid_from` H + 4:00 and is
+blank from H + 4:15.
+
+Kp: a 3-hour block SWPC has not published yet does not hide the block before
+it while that block became available at most 4 h before `valid_from`, the
+same 4 h tolerance training uses. F10.7: a missed day is carried for at most
+48 h.
+
+Interior gaps before an input's newest value are never filled, and periods
+not yet available at `valid_from` are left as they are, so the fill adds no
+look-ahead. Rows stamped after `now` are dropped. A Parquet frame
+(`--space-weather PATH`) that ends early is padded with null rows through the
+newest hour available at `valid_from`, so `PATH` and `live` follow one rule.
+
+`filled_hours` counts the hours the fill wrote for each input; it is 0 when
+the feeds are current. Past a fill limit the input's features are null and
+listed in `null_features`, and the surface still publishes. Past the
+freshness limit the surface abstains. Training and evaluation never run this
+code.
 
 ## Running it
 
@@ -258,7 +284,8 @@ Live output carries no quality claim. The evaluation scores in
 docs/DECISIONS/ describe the evaluation population, not live surfaces:
 
 - the live cell population differs (docs/REVIEW-FINDINGS.md R2);
-- live Kp and Dst are provisional, live Kp is hours old, and the bridge
-  carries the newest value up to the anchor hour, while training saw OMNI2's
-  definitive values (docs/DECISIONS/0008-live-spaceweather-frame.md);
+- live Kp and Dst are provisional, live Kp is hours old, and the fill
+  carries a late feed's newest value for up to 3 h (4 h for Kp, 48 h for
+  F10.7), where training's limit for hourly values is 1 h, while training saw
+  OMNI2's definitive values (docs/DECISIONS/0008-live-spaceweather-frame.md);
 - `snr_db_ft8eq_p50` is not produced.

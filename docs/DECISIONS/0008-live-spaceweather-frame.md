@@ -91,3 +91,7 @@ Update (PRO-23, ADR 0012): the feature code now joins each value on its
 period end plus 5 minutes, with tolerances of 4 h (Kp), 1 h (hourly means)
 and 48 h (F10.7), so the newest finished live rows feed the "now" features
 directly. The paragraph above describes the state before that change.
+
+Update (PRO-34, ADR 0017): when a feed is late the scorer fills the frame's
+null hours with the newest value for at most 3 h (solar wind, Dst), 4 h (Kp)
+or 48 h (F10.7); past that the features are null.
